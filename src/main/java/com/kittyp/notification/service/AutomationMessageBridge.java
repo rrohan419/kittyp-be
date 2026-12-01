@@ -14,6 +14,9 @@ import com.kittyp.notification.enums.MessageStatus;
 import com.kittyp.notification.enums.MessageTenantType;
 import com.kittyp.notification.repository.MessageSettingsRepository;
 import com.kittyp.notification.repository.PracticeMessageRepository;
+import com.kittyp.clinic.repository.ClinicRepository;
+import com.kittyp.clinic.enums.PracticeModel;
+import com.kittyp.doctor.dao.DoctorProfileDao;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -26,6 +29,8 @@ public class AutomationMessageBridge {
     private final MessageSettingsRepository settings;
     private final ObjectMapper objectMapper;
     private final MessagingLifecycleService lifecycle;
+    private final ClinicRepository clinics;
+    private final DoctorProfileDao doctorProfiles;
 
     @Transactional
     public void schedule(MessageTenantType tenantType, Long tenantId, String automationId,
@@ -38,7 +43,10 @@ public class AutomationMessageBridge {
                 tenantType, tenantId, idempotency);
         if (existing.isPresent()) {
             PracticeMessage message = existing.get();
-            if (message.getStatus() == MessageStatus.CANCELLED) return;
+            if (message.getStatus() == MessageStatus.SENT
+                    || message.getStatus() == MessageStatus.DELIVERED
+                    || message.getStatus() == MessageStatus.READ
+                    || message.getStatus() == MessageStatus.CANCELLED) return;
             message.setScheduledAt(scheduledAt);
             message.setRecipient(recipient);
             message.setRecipientName(recipientName);
@@ -98,6 +106,41 @@ public class AutomationMessageBridge {
     public int cancelExpiredReminderAutomations() {
         return messages.cancelExpiredReminderAutomations(
                 java.time.LocalDate.now(ZoneId.of("Asia/Kolkata")).atStartOfDay());
+    }
+
+    @Transactional
+    public int disablePersonalPracticeReminderAutomations() {
+        int cancelled = 0;
+        for (var clinic : clinics.findAllByPracticeModel(PracticeModel.PERSONAL_PRACTICE)) {
+            for (PracticeMessage message : messages.findByTenantTypeAndTenantId(
+                    MessageTenantType.CLINIC, clinic.getId())) {
+                if (message.getStatus() == MessageStatus.SENT
+                        || message.getStatus() == MessageStatus.DELIVERED
+                        || message.getStatus() == MessageStatus.READ
+                        || message.getStatus() == MessageStatus.CANCELLED) continue;
+                lifecycle.releaseAutomation(message, "PRIVATE_PRACTICE_DISABLED:" + message.getUuid());
+                message.setStatus(MessageStatus.CANCELLED);
+                messages.save(message);
+                cancelled++;
+            }
+            if (clinic.getOwner() != null) {
+                var profile = doctorProfiles.findByUserId(clinic.getOwner().getId());
+                if (profile != null) {
+                    for (PracticeMessage message : messages.findByTenantTypeAndTenantId(
+                            MessageTenantType.DOCTOR, profile.getId())) {
+                        if (message.getStatus() == MessageStatus.SENT
+                                || message.getStatus() == MessageStatus.DELIVERED
+                                || message.getStatus() == MessageStatus.READ
+                                || message.getStatus() == MessageStatus.CANCELLED) continue;
+                        lifecycle.releaseAutomation(message, "PRIVATE_PRACTICE_DISABLED:" + message.getUuid());
+                        message.setStatus(MessageStatus.CANCELLED);
+                        messages.save(message);
+                        cancelled++;
+                    }
+                }
+            }
+        }
+        return cancelled;
     }
 
     @Transactional

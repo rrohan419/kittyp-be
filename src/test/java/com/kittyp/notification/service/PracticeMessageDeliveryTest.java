@@ -10,14 +10,20 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.argThat;
 
 import java.util.List;
+import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.env.Environment;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.kittyp.common.exception.CustomException;
+import com.kittyp.clinic.entity.Clinic;
+import com.kittyp.clinic.repository.ClinicRepository;
 import com.kittyp.doctor.repository.DoctorProfileRepository;
 import com.kittyp.email.dto.ZeptoMailDto;
 import com.kittyp.email.emailsender.IEmailSender;
@@ -37,6 +43,8 @@ class PracticeMessageDeliveryTest {
     private final KittypWhatsAppMessagingService kittypWhatsAppMessaging =
             mock(KittypWhatsAppMessagingService.class);
     private final DoctorProfileRepository doctorProfiles = mock(DoctorProfileRepository.class);
+    private final ClinicRepository clinics = mock(ClinicRepository.class);
+    private final Environment environment = mock(Environment.class);
     private final WhatsAppSenderCredentials practiceSender =
             WhatsAppSenderCredentials.of("practice-token", "practice-phone-id");
     private PracticeMessageDelivery delivery;
@@ -44,7 +52,7 @@ class PracticeMessageDeliveryTest {
     @BeforeEach
     void setUp() {
         delivery = new PracticeMessageDelivery(smsProvider, whatsAppService, emailSender,
-                new ObjectMapper(), templateCatalog, kittypWhatsAppMessaging, doctorProfiles);
+                new ObjectMapper(), templateCatalog, kittypWhatsAppMessaging, doctorProfiles, clinics, environment);
     }
 
     @Test
@@ -86,6 +94,35 @@ class PracticeMessageDeliveryTest {
         verify(whatsAppService, never()).sendTextTemplateWithId(
                 eq(practiceSender), anyString(), anyString(), anyString(), anyList());
         verifyNoInteractions(kittypWhatsAppMessaging);
+    }
+
+    @Test
+    void composedEmailUsesBrandedTemplateWithEscapedHtmlMergeFields() {
+        when(environment.getProperty("zoho.practice.message.template.id")).thenReturn("practice-template");
+        Clinic clinic = new Clinic();
+        clinic.setName("Happy Paws");
+        when(clinics.findById(42L)).thenReturn(Optional.of(clinic));
+        ZeptoMailResponseModel response = new ZeptoMailResponseModel();
+        when(emailSender.sendEmail(any())).thenReturn(response);
+        PracticeMessage message = message(null, "{}");
+        message.setChannel(MessageChannel.EMAIL);
+        message.setRecipient("owner@example.com");
+        message.setRecipientName("Alex");
+        message.setPetName("Milo");
+        message.setSubject("Reminder for {{pet_name}} from {{clinic_name}}");
+        message.setEmailBody("Hello <b>Alex</b>\n\nMilo is ready.");
+
+        delivery.deliver(message);
+
+        verify(emailSender).sendEmail(argThat(dto ->
+                "practice-template".equals(dto.getTemplateKey())
+                        && dto.getMessage() == null
+                        && "Reminder for Milo from Happy Paws".equals(dto.getSubject())
+                        && "Happy Paws".equals(dto.getMergeInfo().get("clinic_name"))
+                        && "Milo".equals(dto.getMergeInfo().get("pet_name"))
+                        && "<p style=\"margin:0 0 16px;\">Hello &lt;b&gt;Alex&lt;/b&gt;</p>"
+                                .concat("<p style=\"margin:0 0 16px;\">Milo is ready.</p>")
+                                .equals(dto.getMergeInfo().get("message_html"))));
     }
 
     private PracticeMessage message(String templateId, String variables) {

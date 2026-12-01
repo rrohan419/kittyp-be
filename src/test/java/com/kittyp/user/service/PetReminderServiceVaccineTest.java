@@ -33,6 +33,8 @@ import com.kittyp.clinic.entity.ClinicPetEnrollment;
 import com.kittyp.clinic.entity.ClinicPetOwner;
 import com.kittyp.clinic.repository.ClinicPetEnrollmentRepository;
 import com.kittyp.email.service.ZeptoMailService;
+import com.kittyp.notification.enums.MessageChannel;
+import com.kittyp.notification.enums.MessageTenantType;
 import com.kittyp.notification.service.AutomationMessageBridge;
 import com.kittyp.notification.service.OutboundMessageService;
 import com.kittyp.notification.service.WhatsAppService;
@@ -144,6 +146,14 @@ class PetReminderServiceVaccineTest {
         verify(outbound).sendVaccineReminder(eq("1234567890"), eq(List.of("Pat", "Milo", "Clinic", "Rabies",
                 schedule.getDueDate().format(DateTimeFormatter.ofPattern("dd MMM yyyy")))),
                 eq(null), eq(schedule.getPet()));
+        verify(automation).schedule(eq(MessageTenantType.CLINIC), eq(12L), eq("VACCINE_REMINDER"),
+                eq("PET_VACCINE_SCHEDULE"), eq("VACCINE_SCHEDULE_10"), eq("ONE_DAY"),
+                eq("Pat"), eq("Milo"), eq(MessageChannel.EMAIL), eq("owner@example.com"),
+                anyString(), anyString(), any());
+        verify(automation).schedule(eq(MessageTenantType.CLINIC), eq(12L), eq("VACCINE_REMINDER"),
+                eq("PET_VACCINE_SCHEDULE"), eq("VACCINE_SCHEDULE_10"), eq("ONE_DAY"),
+                eq("Pat"), eq("Milo"), eq(MessageChannel.WHATSAPP), eq("1234567890"),
+                anyString(), anyString(), any());
         assertTrue(schedule.getReminderSent());
     }
 

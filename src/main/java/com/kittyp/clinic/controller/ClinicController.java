@@ -59,6 +59,7 @@ import com.kittyp.clinic.dto.ClinicDtos.StaffInvitePreview;
 import com.kittyp.clinic.dto.ClinicDtos.StaffInventoryAccessRequest;
 import com.kittyp.clinic.dto.ClinicDtos.StaffInviteRequest;
 import com.kittyp.clinic.dto.ClinicDtos.StaffMemberModel;
+import com.kittyp.clinic.dto.ClinicDtos.MessagingAccessRequest;
 import com.kittyp.clinic.service.ClinicService;
 import com.kittyp.common.constants.ApiUrl;
 import com.kittyp.common.constants.KeyConstant;
@@ -262,6 +263,24 @@ public class ClinicController {
     public ResponseEntity<SuccessResponse<DoctorModel>> updateDoctorInventoryAccess(@PathVariable String uuid,
             @PathVariable String doctorUuid, @RequestBody @Valid StaffInventoryAccessRequest request) {
         return success(clinicService.updateDoctorInventoryAccess(uuid, doctorUuid, request.canEditInventory(), email()));
+    }
+
+    @PatchMapping(ApiUrl.CLINIC_STAFF_MESSAGING)
+    @PreAuthorize(KeyConstant.IS_ROLE_CLINIC_ADMIN)
+    public ResponseEntity<SuccessResponse<StaffMemberModel>> updateStaffMessagingAccess(
+            @PathVariable String uuid, @PathVariable String userUuid,
+            @RequestBody @Valid MessagingAccessRequest request) {
+        return success(clinicService.updateStaffMessagingAccess(
+                uuid, userUuid, request.canUseMessaging(), email()));
+    }
+
+    @PatchMapping(ApiUrl.CLINIC_DOCTOR_MESSAGING)
+    @PreAuthorize(KeyConstant.IS_ROLE_CLINIC_ADMIN)
+    public ResponseEntity<SuccessResponse<DoctorModel>> updateDoctorMessagingAccess(
+            @PathVariable String uuid, @PathVariable String doctorUuid,
+            @RequestBody @Valid MessagingAccessRequest request) {
+        return success(clinicService.updateDoctorMessagingAccess(
+                uuid, doctorUuid, request.canUseMessaging(), email()));
     }
 
     @GetMapping(ApiUrl.CLINIC_STAFF_INVITE_BY_TOKEN)

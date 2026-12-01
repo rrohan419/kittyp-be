@@ -14,4 +14,6 @@ public interface ClinicEmailActivityRepository extends JpaRepository<ClinicEmail
     long countByClinic_IdAndPeriodStartAndStatus(Long clinicId, LocalDate periodStart, Status status);
 
     Page<ClinicEmailActivity> findAllByClinic_IdOrderByCreatedAtDesc(Long clinicId, Pageable pageable);
+
+    List<ClinicEmailActivity> findTop200ByClinic_IdOrderByCreatedAtDesc(Long clinicId);
 }

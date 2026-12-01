@@ -20,6 +20,7 @@ public interface PracticeMessageRepository extends JpaRepository<PracticeMessage
     Optional<PracticeMessage> lockByUuidAndTenant(@Param("uuid") String uuid,
             @Param("type") MessageTenantType type,@Param("tenantId") Long tenantId);
     List<PracticeMessage> findTop200ByTenantTypeAndTenantIdOrderByScheduledAtDesc(MessageTenantType type, Long tenantId);
+    List<PracticeMessage> findByTenantTypeAndTenantId(MessageTenantType type, Long tenantId);
     List<PracticeMessage> findTop200ByTenantTypeAndTenantIdAndStatusInOrderByScheduledAtAsc(
             MessageTenantType type, Long tenantId, List<MessageStatus> statuses);
     long countByTenantTypeAndTenantIdAndStatus(MessageTenantType type, Long tenantId, MessageStatus status);

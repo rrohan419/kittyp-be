@@ -35,6 +35,9 @@ import com.kittyp.clinic.entity.ClinicPetEnrollment;
 import com.kittyp.notification.enums.MessageChannel;
 import com.kittyp.notification.enums.MessageTenantType;
 import com.kittyp.notification.service.AutomationMessageBridge;
+import com.kittyp.clinic.enums.PracticeModel;
+import com.kittyp.doctor.dao.DoctorProfileDao;
+import com.kittyp.doctor.entity.DoctorProfile;
 import com.kittyp.user.dao.UserDao;
 import com.kittyp.user.entity.Pet;
 import com.kittyp.user.entity.Role;
@@ -72,6 +75,8 @@ class ClinicServiceImplVaccinesTest {
     private VaccineMasterRepository vaccineMasterRepository;
     @Mock
     private AutomationMessageBridge automationMessageBridge;
+    @Mock
+    private DoctorProfileDao doctorProfileDao;
 
     @InjectMocks
     private ClinicServiceImpl clinicService;
@@ -134,6 +139,70 @@ class ClinicServiceImplVaccinesTest {
     }
 
     @Test
+    void addVaccineDueSchedulesImmediateReminderWhenDueToday() {
+        User admin = user(1L, EMAIL);
+        Clinic clinic = clinic(admin);
+        Pet pet = pet(clinic);
+        pet.getClinicOwner().setWhatsappNumber("919876543210");
+        ClinicPetEnrollment enrollment = ClinicPetEnrollment.builder()
+                .clinic(clinic).pet(pet).clinicOwner(pet.getClinicOwner()).build();
+        enrollment.setIsActive(true);
+        VaccineMaster master = VaccineMaster.builder().name("Rabies").species("DOG").build();
+        master.setId(3L);
+        stubAccess(admin, clinic, pet);
+        when(vaccineMasterRepository.findById(3L)).thenReturn(Optional.of(master));
+        when(petVaccineScheduleDao.save(any(PetVaccineSchedule.class))).thenAnswer(inv -> {
+            PetVaccineSchedule saved = inv.getArgument(0);
+            saved.setId(14L);
+            return saved;
+        });
+        when(clinicPetEnrollmentRepository.findByPet_IdAndIsActiveTrue(pet.getId()))
+                .thenReturn(List.of(enrollment));
+
+        clinicService.addVaccineDue(CLINIC_UUID, PET_UUID,
+                new AddVaccineDueRequest(3L, LocalDate.now()), EMAIL);
+
+        verify(automationMessageBridge, times(2)).schedule(
+                eq(MessageTenantType.CLINIC), eq(clinic.getId()), eq("VACCINE_REMINDER"),
+                eq("PET_VACCINE_SCHEDULE"), eq("VACCINE_SCHEDULE_14"), eq("ONE_DAY"),
+                eq("Pat"), eq("Milo"), any(MessageChannel.class), any(),
+                eq("Pet vaccination reminder"), any(), eq(LocalDate.now().atStartOfDay()));
+        verify(automationMessageBridge).schedule(
+                eq(MessageTenantType.CLINIC), eq(clinic.getId()), eq("VACCINE_REMINDER"),
+                eq("PET_VACCINE_SCHEDULE"), eq("VACCINE_SCHEDULE_14"), eq("ONE_DAY"),
+                eq("Pat"), eq("Milo"), eq(MessageChannel.WHATSAPP), eq("919876543210"),
+                eq("Pet vaccination reminder"), any(), eq(LocalDate.now().atStartOfDay()));
+    }
+
+    @Test
+    void personalPracticeVaccineReminderDoesNotUseMessagingDashboard() {
+        User admin = user(1L, EMAIL);
+        Clinic clinic = clinic(admin);
+        clinic.setPracticeModel(PracticeModel.PERSONAL_PRACTICE);
+        Pet pet = pet(clinic);
+        ClinicPetEnrollment enrollment = ClinicPetEnrollment.builder()
+                .clinic(clinic).pet(pet).clinicOwner(pet.getClinicOwner()).build();
+        enrollment.setIsActive(true);
+        VaccineMaster master = VaccineMaster.builder().name("Rabies").species("DOG").build();
+        master.setId(3L);
+        stubAccess(admin, clinic, pet);
+        when(vaccineMasterRepository.findById(3L)).thenReturn(Optional.of(master));
+        when(petVaccineScheduleDao.save(any(PetVaccineSchedule.class))).thenAnswer(inv -> {
+            PetVaccineSchedule saved = inv.getArgument(0);
+            saved.setId(13L);
+            return saved;
+        });
+        when(clinicPetEnrollmentRepository.findByPet_IdAndIsActiveTrue(pet.getId()))
+                .thenReturn(List.of(enrollment));
+        clinicService.addVaccineDue(CLINIC_UUID, PET_UUID,
+                new AddVaccineDueRequest(3L, LocalDate.now().plusDays(1)), EMAIL);
+
+        verify(automationMessageBridge, never()).schedule(
+                any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any());
+    }
+
+    @Test
     void markVaccineGiven_setsCompletedAndCertificate() {
         User admin = user(1L, EMAIL);
         Clinic clinic = clinic(admin);
@@ -156,6 +225,33 @@ class ClinicServiceImplVaccinesTest {
         assertTrue(model.completed());
         assertEquals(LocalDate.of(2026, 8, 20), model.completedDate());
         assertEquals("https://s3.example/rabies.pdf", model.certificateUrl());
+        verify(automationMessageBridge).cancelSource(
+                MessageTenantType.CLINIC, clinic.getId(), "PET_VACCINE_SCHEDULE", "VACCINE_SCHEDULE_11");
+        verify(automationMessageBridge, never()).cancelSource(
+                eq(MessageTenantType.DOCTOR), any(), any(), any());
+    }
+
+    @Test
+    void markVaccineGiven_doesNotTouchMessagingTenantsForPersonalPractice() {
+        User admin = user(1L, EMAIL);
+        Clinic clinic = clinic(admin);
+        clinic.setPracticeModel(PracticeModel.PERSONAL_PRACTICE);
+        Pet pet = pet(clinic);
+        VaccineMaster master = VaccineMaster.builder().name("Rabies").species("DOG").build();
+        PetVaccineSchedule schedule = PetVaccineSchedule.builder()
+                .pet(pet)
+                .vaccine(master)
+                .dueDate(LocalDate.of(2026, 8, 1))
+                .completed(false)
+                .build();
+        schedule.setId(11L);
+        stubAccess(admin, clinic, pet);
+        when(petVaccineScheduleDao.findById(11L)).thenReturn(Optional.of(schedule));
+        when(petVaccineScheduleDao.save(any(PetVaccineSchedule.class))).thenAnswer(inv -> inv.getArgument(0));
+        clinicService.markVaccineGiven(CLINIC_UUID, PET_UUID, 11L,
+                new MarkVaccineGivenRequest(LocalDate.of(2026, 8, 20), null), EMAIL);
+
+        verify(automationMessageBridge, never()).cancelSource(any(), any(), any(), any());
     }
 
     private void stubAccess(User admin, Clinic clinic, Pet pet) {

@@ -135,6 +135,9 @@ public final class MessagingDtos {
             List<LedgerModel> ledger) {}
     public record LedgerModel(String channel,String entryType,long creditDelta,String referenceId,
             BigDecimal amountExTax,BigDecimal taxAmount,LocalDateTime createdAt) {}
+    public record CommunicationHistoryModel(String id,String source,MessageChannel channel,String status,
+            String recipient,String subject,String type,String providerReference,String failureCode,
+            LocalDateTime createdAt) {}
     public record AuditModel(String messageUuid,String actorEmail,String action,String detail,LocalDateTime createdAt) {}
     public record PurchaseRequest(String bundleId,MessageChannel channel) {
         public PurchaseRequest(MessageChannel channel){this(null,channel);}

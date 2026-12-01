@@ -80,6 +80,7 @@ class ClinicServiceImplPersonalFlagTest {
 
 		assertEquals(1, mine.size());
 		assertFalse(Boolean.TRUE.equals(mine.get(0).personal()));
+		assertTrue(Boolean.TRUE.equals(mine.get(0).messagingAvailable()));
 	}
 
 	@Test
@@ -95,6 +96,7 @@ class ClinicServiceImplPersonalFlagTest {
 
 		assertEquals(1, mine.size());
 		assertTrue(Boolean.TRUE.equals(mine.get(0).personal()));
+		assertFalse(Boolean.TRUE.equals(mine.get(0).messagingAvailable()));
 	}
 
 	@Test

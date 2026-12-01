@@ -1,0 +1,5 @@
+ALTER TABLE clinic_staff
+    ADD COLUMN IF NOT EXISTS can_use_messaging BOOLEAN NOT NULL DEFAULT FALSE;
+
+ALTER TABLE clinic_doctors
+    ADD COLUMN IF NOT EXISTS can_use_messaging BOOLEAN NOT NULL DEFAULT FALSE;

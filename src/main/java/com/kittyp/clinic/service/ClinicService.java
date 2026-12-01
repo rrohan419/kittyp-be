@@ -46,176 +46,196 @@ import com.kittyp.common.model.PaginationModel;
 
 public interface ClinicService {
 
-    List<ClinicModel> mine(String email);
+        List<ClinicModel> mine(String email);
 
-    /** Platform admin/moderator: every clinic, no membership filter. */
-    List<ClinicModel> listAllClinics();
+        /** Platform admin/moderator: every clinic, no membership filter. */
+        List<ClinicModel> listAllClinics();
 
-    ClinicModel create(ClinicRequest request, String email);
+        ClinicModel create(ClinicRequest request, String email);
 
-    ClinicModel get(String clinicUuid, String email);
+        ClinicModel get(String clinicUuid, String email);
 
-    /** Platform admin/moderator: clinic by uuid without owner/staff/doctor membership. */
-    ClinicModel getByUuidForAdmin(String clinicUuid);
+        /**
+         * Platform admin/moderator: clinic by uuid without owner/staff/doctor
+         * membership.
+         */
+        ClinicModel getByUuidForAdmin(String clinicUuid);
 
-    /** Platform admin/moderator: VERIFIED or REJECTED only. */
-    ClinicModel updateStatusForAdmin(String clinicUuid, ClinicStatus status, String rejectionReason);
+        /** Platform admin/moderator: VERIFIED or REJECTED only. */
+        ClinicModel updateStatusForAdmin(String clinicUuid, ClinicStatus status, String rejectionReason);
 
-    ClinicModel reapplyForVerification(String clinicUuid, String email);
+        ClinicModel reapplyForVerification(String clinicUuid, String email);
 
-    ClinicModel update(String clinicUuid, ClinicRequest request, String email);
+        ClinicModel update(String clinicUuid, ClinicRequest request, String email);
 
-    MessageResponse sendClinicContactOtp(String clinicUuid, ClinicContactOtpSendRequest request, String email);
+        MessageResponse sendClinicContactOtp(String clinicUuid, ClinicContactOtpSendRequest request, String email);
 
-    Map<String, Boolean> verifyClinicContactOtp(String clinicUuid, ClinicContactOtpVerifyRequest request, String email);
+        Map<String, Boolean> verifyClinicContactOtp(String clinicUuid, ClinicContactOtpVerifyRequest request,
+                        String email);
 
-    /** Owner or staff/admin of this clinic (not affiliated-only doctors). */
-    void requireClinicManager(String clinicUuid, String email);
+        /** Owner or staff/admin of this clinic (not affiliated-only doctors). */
+        void requireClinicManager(String clinicUuid, String email);
 
-    /** Same rule as {@link #requireClinicManager} without throwing. */
-    boolean isClinicManager(String clinicUuid, String email);
+        /** Same rule as {@link #requireClinicManager} without throwing. */
+        boolean isClinicManager(String clinicUuid, String email);
 
-    List<DoctorModel> doctors(String clinicUuid, String email);
+        /** Organization-clinic owner or an active member explicitly granted messaging access. */
+        void requireMessagingAccess(String clinicUuid, String email);
 
-    ClinicDoctorDetailModel doctorDetail(String clinicUuid, String doctorUuid, String email);
+        /** Organization-clinic owner access, required for purchasing messaging credits. */
+        void requireMessagingBillingAccess(String clinicUuid, String email);
 
-    DoctorInviteModel inviteDoctor(String clinicUuid, DoctorInviteRequest request, String email);
+        List<DoctorModel> doctors(String clinicUuid, String email);
 
-    DoctorLookupModel lookupDoctor(String doctorUuid, String email);
+        ClinicDoctorDetailModel doctorDetail(String clinicUuid, String doctorUuid, String email);
 
-    List<DoctorInviteModel> listDoctorInvites(String clinicUuid, String email);
+        DoctorInviteModel inviteDoctor(String clinicUuid, DoctorInviteRequest request, String email);
 
-    /** Pending clinic invites addressed to the authenticated doctor's email. */
-    List<DoctorInviteModel> listMyPendingInvites(String email);
+        DoctorLookupModel lookupDoctor(String doctorUuid, String email);
 
-    void revokeDoctorInvite(String clinicUuid, String inviteUuid, String email);
+        List<DoctorInviteModel> listDoctorInvites(String clinicUuid, String email);
 
-    DoctorInviteModel remindDoctorInvite(String clinicUuid, String inviteUuid, String email);
+        /** Pending clinic invites addressed to the authenticated doctor's email. */
+        List<DoctorInviteModel> listMyPendingInvites(String email);
 
-    DoctorInvitePreview previewInvite(String token);
+        void revokeDoctorInvite(String clinicUuid, String inviteUuid, String email);
 
-    DoctorModel acceptInvite(String token, String email);
+        DoctorInviteModel remindDoctorInvite(String clinicUuid, String inviteUuid, String email);
 
-    void rejectInvite(String token, String email);
+        DoctorInvitePreview previewInvite(String token);
 
-    StaffInviteModel inviteStaff(String clinicUuid, StaffInviteRequest request, String email);
+        DoctorModel acceptInvite(String token, String email);
 
-    List<StaffInviteModel> listStaffInvites(String clinicUuid, String email);
+        void rejectInvite(String token, String email);
 
-    List<StaffMemberModel> listStaff(String clinicUuid, String email);
+        StaffInviteModel inviteStaff(String clinicUuid, StaffInviteRequest request, String email);
 
-    StaffMemberModel updateStaffInventoryAccess(String clinicUuid, String userUuid, boolean canEditInventory,
-            String email);
+        List<StaffInviteModel> listStaffInvites(String clinicUuid, String email);
 
-    DoctorModel updateDoctorInventoryAccess(String clinicUuid, String doctorUuid, boolean canEditInventory,
-            String email);
+        List<StaffMemberModel> listStaff(String clinicUuid, String email);
 
-    void revokeStaffInvite(String clinicUuid, String inviteUuid, String email);
+        StaffMemberModel updateStaffInventoryAccess(String clinicUuid, String userUuid, boolean canEditInventory,
+                        String email);
 
-    void disableStaff(String clinicUuid, String userUuid, String email);
+        DoctorModel updateDoctorInventoryAccess(String clinicUuid, String doctorUuid, boolean canEditInventory,
+                        String email);
 
-    StaffInvitePreview previewStaffInvite(String token);
+        StaffMemberModel updateStaffMessagingAccess(String clinicUuid, String userUuid, boolean canUseMessaging,
+                        String email);
 
-    StaffMemberModel completeStaffInvite(String token, StaffInviteCompleteRequest request);
+        DoctorModel updateDoctorMessagingAccess(String clinicUuid, String doctorUuid, boolean canUseMessaging,
+                        String email);
 
-    List<PatientModel> patients(String clinicUuid, String email);
+        void revokeStaffInvite(String clinicUuid, String inviteUuid, String email);
 
-    PatientDetailModel patientDetail(String clinicUuid, String petUuid, String email);
+        void disableStaff(String clinicUuid, String userUuid, String email);
 
-    PatientDetailModel addPatient(String clinicUuid, AddPatientRequest request, String email);
+        StaffInvitePreview previewStaffInvite(String token);
 
-    List<ClinicOwnerModel> listOwners(String clinicUuid, String q, String email, boolean emailOrIdOnly,
-            boolean appointmentSearch, boolean appointmentLocal);
+        StaffMemberModel completeStaffInvite(String token, StaffInviteCompleteRequest request);
 
-    PaginationModel<ClinicOwnerModel> pageOwners(String clinicUuid, String q, String email, boolean emailOrIdOnly,
-            boolean appointmentSearch, boolean appointmentLocal, Integer pageNumber, Integer pageSize);
+        List<PatientModel> patients(String clinicUuid, String email);
 
-    /** Search all active KittyP users (live DB) for existing-customer pickers. */
-    List<PlatformUserSearchModel> searchPlatformUsers(String clinicUuid, String q, String email,
-            boolean emailOrIdOnly, boolean appointmentSearch);
+        PatientDetailModel patientDetail(String clinicUuid, String petUuid, String email);
 
-    /** Ensure a clinic client row exists for the given platform user and return it. */
-    ClinicOwnerModel ensureOwnerFromUser(String clinicUuid, String userUuid, String email);
+        PatientDetailModel addPatient(String clinicUuid, AddPatientRequest request, String email);
 
-    void sendClientAttachOtp(String clinicUuid, String userUuid, String email);
+        List<ClinicOwnerModel> listOwners(String clinicUuid, String q, String email, boolean emailOrIdOnly,
+                        boolean appointmentSearch, boolean appointmentLocal);
 
-    void verifyClientAttachOtp(String clinicUuid, String userUuid, String code, String email);
+        PaginationModel<ClinicOwnerModel> pageOwners(String clinicUuid, String q, String email, boolean emailOrIdOnly,
+                        boolean appointmentSearch, boolean appointmentLocal, Integer pageNumber, Integer pageSize);
 
-    /** Admit an existing KittyP (platform) pet into this clinic; idempotent. */
-    ClinicPetListModel admitPlatformPet(String clinicUuid, String petUuid, String email);
+        /** Search all active KittyP users (live DB) for existing-customer pickers. */
+        List<PlatformUserSearchModel> searchPlatformUsers(String clinicUuid, String q, String email,
+                        boolean emailOrIdOnly, boolean appointmentSearch);
 
-    /**
-     * Enroll selected KittyP pets for a linked client.
-     * The first association (no clinic patients yet) does not need a pet OTP.
-     * Later pets require a verified pet-consent OTP per pet name.
-     */
-    ClinicOwnerModel admitOwnerPets(String clinicUuid, String ownerUuid, List<String> petUuids, String email);
+        /**
+         * Ensure a clinic client row exists for the given platform user and return it.
+         */
+        ClinicOwnerModel ensureOwnerFromUser(String clinicUuid, String userUuid, String email);
 
-    /** Lookup clinic owner and/or platform parent by email (New patient gate). */
-    OwnerEmailLookupModel lookupOwnerByEmail(String clinicUuid, String ownerEmail, String email);
+        void sendClientAttachOtp(String clinicUuid, String userUuid, String email);
 
-    void sendPetConsentOtp(String clinicUuid, String ownerUuid, String petName, String email);
+        void verifyClientAttachOtp(String clinicUuid, String userUuid, String code, String email);
 
-    void verifyPetConsentOtp(String clinicUuid, String ownerUuid, String petName, String code, String email);
+        /** Admit an existing KittyP (platform) pet into this clinic; idempotent. */
+        ClinicPetListModel admitPlatformPet(String clinicUuid, String petUuid, String email);
 
-    /**
-     * Consume one-pet email consent for scheduled booking / CRM add-pet.
-     * Throws if OTP was not verified for this clinic + owner email + pet name.
-     */
-    void requirePetConsentForEmail(String clinicUuid, String ownerEmail, String petName);
+        /**
+         * Enroll selected KittyP pets for a linked client.
+         * The first association (no clinic patients yet) does not need a pet OTP.
+         * Later pets require a verified pet-consent OTP per pet name.
+         */
+        ClinicOwnerModel admitOwnerPets(String clinicUuid, String ownerUuid, List<String> petUuids, String email);
 
-    ClinicOwnerModel createOwner(String clinicUuid, CreateOwnerRequest request, String email);
+        /** Lookup clinic owner and/or platform parent by email (New patient gate). */
+        OwnerEmailLookupModel lookupOwnerByEmail(String clinicUuid, String ownerEmail, String email);
 
-    ClinicOwnerModel updateOwner(String clinicUuid, String ownerUuid, com.kittyp.clinic.dto.ClinicDtos.UpdateOwnerRequest request, String email);
+        void sendPetConsentOtp(String clinicUuid, String ownerUuid, String petName, String email);
 
-    ClinicOwnerProfileModel ownerProfile(String clinicUuid, String ownerUuid, String email);
+        void verifyPetConsentOtp(String clinicUuid, String ownerUuid, String petName, String code, String email);
 
-    ClinicPetListModel addPetToOwner(String clinicUuid, String ownerUuid, AddOwnerPetRequest request, String email);
+        /**
+         * Consume one-pet email consent for scheduled booking / CRM add-pet.
+         * Throws if OTP was not verified for this clinic + owner email + pet name.
+         */
+        void requirePetConsentForEmail(String clinicUuid, String ownerEmail, String petName);
 
-    List<ClinicPetListModel> listPets(String clinicUuid, String q, String email, boolean emailOrIdOnly,
-            boolean appointmentSearch, boolean appointmentLocal);
+        ClinicOwnerModel createOwner(String clinicUuid, CreateOwnerRequest request, String email);
 
-    PaginationModel<ClinicPetListModel> pagePets(String clinicUuid, String q, String email, boolean emailOrIdOnly,
-            boolean appointmentSearch, boolean appointmentLocal, Integer pageNumber, Integer pageSize);
+        ClinicOwnerModel updateOwner(String clinicUuid, String ownerUuid,
+                        com.kittyp.clinic.dto.ClinicDtos.UpdateOwnerRequest request, String email);
 
-    ClinicPetMedicalProfileModel petMedicalProfile(String clinicUuid, String petUuid, String email);
+        ClinicOwnerProfileModel ownerProfile(String clinicUuid, String ownerUuid, String email);
 
-    ClinicPetListModel updatePet(String clinicUuid, String petUuid, AddOwnerPetRequest request, String email);
+        ClinicPetListModel addPetToOwner(String clinicUuid, String ownerUuid, AddOwnerPetRequest request, String email);
 
-    /** Soft-hide pet from clinic lists; row and visits remain. */
-    void hidePet(String clinicUuid, String petUuid, String email);
+        List<ClinicPetListModel> listPets(String clinicUuid, String q, String email, boolean emailOrIdOnly,
+                        boolean appointmentSearch, boolean appointmentLocal);
 
-    /** Soft-hide owner (+ their pets at this clinic) from lists; data retained. */
-    void hideOwner(String clinicUuid, String ownerUuid, String email);
+        PaginationModel<ClinicPetListModel> pagePets(String clinicUuid, String q, String email, boolean emailOrIdOnly,
+                        boolean appointmentSearch, boolean appointmentLocal, Integer pageNumber, Integer pageSize);
 
-    PaginationModel<BookingModel> bookings(String clinicUuid, String status, int page, int size, String email);
+        ClinicPetMedicalProfileModel petMedicalProfile(String clinicUuid, String petUuid, String email);
 
-    PaginationModel<RetentionAlertModel> retentionAlerts(String clinicUuid, Integer pageNumber, Integer pageSize,
-            String status, String type, String email);
+        ClinicPetListModel updatePet(String clinicUuid, String petUuid, AddOwnerPetRequest request, String email);
 
-    void notifyAlert(String clinicUuid, String alertId, String email);
+        /** Soft-hide pet from clinic lists; row and visits remain. */
+        void hidePet(String clinicUuid, String petUuid, String email);
 
-    List<HealthEventModel> healthEvents(String clinicUuid, String petUuid, String email);
+        /** Soft-hide owner (+ their pets at this clinic) from lists; data retained. */
+        void hideOwner(String clinicUuid, String ownerUuid, String email);
 
-    HealthEventModel createHealthEvent(String clinicUuid, String petUuid, HealthEventRequest request, String email);
+        PaginationModel<BookingModel> bookings(String clinicUuid, String status, int page, int size, String email);
 
-    HealthEventModel createClinicalRecord(String clinicUuid, String petUuid, ClinicalRecordRequest request,
-            String email);
+        PaginationModel<RetentionAlertModel> retentionAlerts(String clinicUuid, Integer pageNumber, Integer pageSize,
+                        String status, String type, String email);
 
-    void assertClinicalUploadAllowed(String clinicUuid, String petUuid, String visitUuid, String email);
+        void notifyAlert(String clinicUuid, String alertId, String email);
 
-    List<VaccineCatalogModel> vaccineCatalog(String clinicUuid, String species, String email);
+        List<HealthEventModel> healthEvents(String clinicUuid, String petUuid, String email);
 
-    VaccineScheduleModel addVaccineDue(String clinicUuid, String petUuid, AddVaccineDueRequest request, String email);
+        HealthEventModel createHealthEvent(String clinicUuid, String petUuid, HealthEventRequest request, String email);
 
-    VaccineScheduleModel markVaccineGiven(String clinicUuid, String petUuid, Long scheduleId,
-            MarkVaccineGivenRequest request, String email);
+        HealthEventModel createClinicalRecord(String clinicUuid, String petUuid, ClinicalRecordRequest request,
+                        String email);
 
-    ClinicModel switchClinic(String clinicUuid, String email);
+        void assertClinicalUploadAllowed(String clinicUuid, String petUuid, String visitUuid, String email);
 
-    ClinicModel shutdown(String clinicUuid, String email);
+        List<VaccineCatalogModel> vaccineCatalog(String clinicUuid, String species, String email);
 
-    ClinicModel reopen(String clinicUuid, String email);
+        VaccineScheduleModel addVaccineDue(String clinicUuid, String petUuid, AddVaccineDueRequest request,
+                        String email);
 
-    ClinicStatsModel stats(String clinicUuid, String email);
+        VaccineScheduleModel markVaccineGiven(String clinicUuid, String petUuid, Long scheduleId,
+                        MarkVaccineGivenRequest request, String email);
+
+        ClinicModel switchClinic(String clinicUuid, String email);
+
+        ClinicModel shutdown(String clinicUuid, String email);
+
+        ClinicModel reopen(String clinicUuid, String email);
+
+        ClinicStatsModel stats(String clinicUuid, String email);
 }

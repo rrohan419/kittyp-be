@@ -203,7 +203,8 @@ public class ClinicServiceImpl implements ClinicService {
         }
         Map<Long, Clinic> clinics = new HashMap<>();
         clinicDao.findAllByOwnerUserId(user.getId()).forEach(clinic -> clinics.put(clinic.getId(), clinic));
-        clinicStaffDao.findActiveByUserId(user.getId()).forEach(staff -> clinics.put(staff.getClinic().getId(), staff.getClinic()));
+        clinicStaffDao.findActiveByUserId(user.getId())
+                .forEach(staff -> clinics.put(staff.getClinic().getId(), staff.getClinic()));
         clinicDoctorRepository.findByDoctor_User_IdAndIsActiveTrue(user.getId())
                 .forEach(affiliation -> clinics.put(affiliation.getClinic().getId(), affiliation.getClinic()));
         return clinics.values().stream()
@@ -215,7 +216,8 @@ public class ClinicServiceImpl implements ClinicService {
 
     @Override
     public List<ClinicModel> listAllClinics() {
-        // Admin clinics tab: organization clinics only (personal practices stay on Doctors).
+        // Admin clinics tab: organization clinics only (personal practices stay on
+        // Doctors).
         return clinicDao.findAllOrganizationFetchOwner().stream()
                 .sorted(Comparator.comparing(clinic -> clinic.getName() == null ? "" : clinic.getName(),
                         String.CASE_INSENSITIVE_ORDER))
@@ -231,7 +233,8 @@ public class ClinicServiceImpl implements ClinicService {
             throw new CustomException("Only a clinic account can register a clinic", HttpStatus.FORBIDDEN);
         }
         Clinic clinic = Clinic.builder().name(request.name())
-                .licenseNumber(request.licenseNumber()).address(request.address()).phone(request.phone()).email(request.email())
+                .licenseNumber(request.licenseNumber()).address(request.address()).phone(request.phone())
+                .email(request.email())
                 .timezone(request.timezone()).operatingHours(request.operatingHours()).owner(owner)
                 .practiceModel(PracticeModel.ORGANIZATION).status(ClinicStatus.PENDING)
                 .city(blankToNull(request.city())).latitude(request.latitude()).longitude(request.longitude())
@@ -536,6 +539,38 @@ public class ClinicServiceImpl implements ClinicService {
     }
 
     @Override
+    public void requireMessagingAccess(String clinicUuid, String email) {
+        Clinic clinic = access(clinicUuid, email);
+        User user = userDao.userByEmail(email);
+        requireOrganizationClinic(clinic);
+        if (clinic.getOwner() != null && clinic.getOwner().getId().equals(user.getId())) {
+            return;
+        }
+        boolean staffAllowed = clinicStaffDao.findLatestByClinicAndUser(clinic.getId(), user.getId())
+                .filter(ClinicStaff::getIsActive)
+                .map(ClinicStaff::isCanUseMessaging)
+                .orElse(false);
+        boolean doctorAllowed = clinicDoctorRepository.findFirstByClinic_IdAndDoctor_User_IdAndIsActiveTrue(
+                clinic.getId(), user.getId())
+                .map(ClinicDoctor::isCanUseMessaging)
+                .orElse(false);
+        if (!staffAllowed && !doctorAllowed) {
+            throw new CustomException("You do not have messaging access for this clinic", HttpStatus.FORBIDDEN);
+        }
+    }
+
+    @Override
+    public void requireMessagingBillingAccess(String clinicUuid, String email) {
+        Clinic clinic = access(clinicUuid, email);
+        requireOrganizationClinic(clinic);
+        User user = userDao.userByEmail(email);
+        if (clinic.getOwner() == null || !clinic.getOwner().getId().equals(user.getId())) {
+            throw new CustomException("Only the clinic owner can purchase messaging credits",
+                    HttpStatus.FORBIDDEN);
+        }
+    }
+
+    @Override
     public ClinicModel switchClinic(String clinicUuid, String email) {
         return clinicModel(access(clinicUuid, email));
     }
@@ -590,7 +625,8 @@ public class ClinicServiceImpl implements ClinicService {
     @Override
     public List<DoctorModel> doctors(String clinicUuid, String email) {
         Clinic clinic = access(clinicUuid, email);
-        return clinicDoctorRepository.findByClinic_IdAndIsActiveTrue(clinic.getId()).stream().map(this::doctorModel).toList();
+        return clinicDoctorRepository.findByClinic_IdAndIsActiveTrue(clinic.getId()).stream().map(this::doctorModel)
+                .toList();
     }
 
     @Override
@@ -602,7 +638,8 @@ public class ClinicServiceImpl implements ClinicService {
                 .orElseThrow(() -> new ResourceNotFoundException("doctor", "uuid", doctorUuid));
         DoctorProfile doctor = affiliation.getDoctor();
         User user = doctor.getUser();
-        // Full dossier (documents, KYC checks, patients) vs clinic directory card (name, specialty, contact).
+        // Full dossier (documents, KYC checks, patients) vs clinic directory card
+        // (name, specialty, contact).
         boolean includeCredentials = canViewDoctorCertificates(clinic, viewer, doctor);
 
         List<ClinicDoctorPatientModel> patientList = includeCredentials
@@ -684,7 +721,8 @@ public class ClinicServiceImpl implements ClinicService {
         }
         return patients.values().stream()
                 .sorted(Comparator
-                        .comparing(ClinicDoctorPatientModel::lastAppointment, Comparator.nullsLast(Comparator.reverseOrder()))
+                        .comparing(ClinicDoctorPatientModel::lastAppointment,
+                                Comparator.nullsLast(Comparator.reverseOrder()))
                         .thenComparing(p -> p.pet().name(), Comparator.nullsLast(String::compareToIgnoreCase)))
                 .toList();
     }
@@ -764,7 +802,8 @@ public class ClinicServiceImpl implements ClinicService {
 
         // Refresh an existing pending invite (same clinic + email) instead of failing.
         ClinicDoctorInvite invite = clinicDoctorInviteRepository
-                .findByClinic_IdAndEmailIgnoreCaseAndStatus(clinic.getId(), inviteEmail, ClinicDoctorInviteStatus.PENDING)
+                .findByClinic_IdAndEmailIgnoreCaseAndStatus(clinic.getId(), inviteEmail,
+                        ClinicDoctorInviteStatus.PENDING)
                 .orElse(null);
 
         String token = UUID.randomUUID().toString().replace("-", "") + UUID.randomUUID().toString().replace("-", "");
@@ -790,11 +829,13 @@ public class ClinicServiceImpl implements ClinicService {
         invite = clinicDoctorInviteRepository.save(invite);
 
         String acceptUrl = frontendBaseUrl.replaceAll("/$", "") + "/clinic-invite/accept?token=" + invite.getToken();
-        // Email may fail locally (missing Zepto template); invite is still stored and returned with token.
+        // Email may fail locally (missing Zepto template); invite is still stored and
+        // returned with token.
         zeptoMailService.sendClinicDoctorInviteEmail(inviteEmail, doctorName, clinic.getName(), acceptUrl,
                 clinic.getId());
 
-        // Include token so the clinic UI can show a shareable accept link when email is delayed.
+        // Include token so the clinic UI can show a shareable accept link when email is
+        // delayed.
         return inviteModel(invite, true);
     }
 
@@ -839,7 +880,8 @@ public class ClinicServiceImpl implements ClinicService {
                     if (invite.getStatus() == ClinicDoctorInviteStatus.PENDING) {
                         return true;
                     }
-                    // Surface accept/reject/revoke responses in the clinic notification inbox for 14 days.
+                    // Surface accept/reject/revoke responses in the clinic notification inbox for
+                    // 14 days.
                     LocalDateTime stamp = invite.getUpdatedAt() != null ? invite.getUpdatedAt() : invite.getCreatedAt();
                     return stamp != null && !stamp.isBefore(recentCutoff)
                             && (invite.getStatus() == ClinicDoctorInviteStatus.ACCEPTED
@@ -1079,7 +1121,8 @@ public class ClinicServiceImpl implements ClinicService {
         });
 
         ClinicStaffInvite invite = clinicStaffInviteRepository
-                .findByClinic_IdAndEmailIgnoreCaseAndStatus(clinic.getId(), inviteEmail, ClinicStaffInviteStatus.PENDING)
+                .findByClinic_IdAndEmailIgnoreCaseAndStatus(clinic.getId(), inviteEmail,
+                        ClinicStaffInviteStatus.PENDING)
                 .orElse(null);
 
         String token = UUID.randomUUID().toString().replace("-", "") + UUID.randomUUID().toString().replace("-", "");
@@ -1175,7 +1218,8 @@ public class ClinicServiceImpl implements ClinicService {
                 .orElseThrow(() -> new CustomException("This person is not active staff at this clinic",
                         HttpStatus.NOT_FOUND));
         if (!isStaffOnly(staffUser)) {
-            throw new CustomException("Only dedicated staff accounts can be disabled from here", HttpStatus.BAD_REQUEST);
+            throw new CustomException("Only dedicated staff accounts can be disabled from here",
+                    HttpStatus.BAD_REQUEST);
         }
         membership.setIsActive(false);
         clinicStaffDao.save(membership);
@@ -1216,6 +1260,41 @@ public class ClinicServiceImpl implements ClinicService {
             return doctorModel(clinicDoctorRepository.save(affiliation));
         }
         affiliation.setCanEditInventory(canEditInventory);
+        return doctorModel(clinicDoctorRepository.save(affiliation));
+    }
+
+    @Override
+    @Transactional
+    public StaffMemberModel updateStaffMessagingAccess(
+            String clinicUuid, String userUuid, boolean canUseMessaging, String email) {
+        Clinic clinic = access(clinicUuid, email);
+        requireOrganizationClinicOwner(clinic, userDao.userByEmail(email));
+        User staffUser = userDao.userByUuid(userUuid);
+        ClinicStaff membership = clinicStaffDao.findLatestByClinicAndUser(clinic.getId(), staffUser.getId())
+                .filter(ClinicStaff::getIsActive)
+                .orElseThrow(() -> new CustomException("This person is not active staff at this clinic",
+                        HttpStatus.NOT_FOUND));
+        if (!isStaffOnly(staffUser)) {
+            throw new CustomException("Only staff accounts can be given messaging access", HttpStatus.BAD_REQUEST);
+        }
+        membership.setCanUseMessaging(canUseMessaging);
+        return staffMemberModel(clinicStaffDao.save(membership));
+    }
+
+    @Override
+    @Transactional
+    public DoctorModel updateDoctorMessagingAccess(
+            String clinicUuid, String doctorUuid, boolean canUseMessaging, String email) {
+        Clinic clinic = access(clinicUuid, email);
+        requireOrganizationClinicOwner(clinic, userDao.userByEmail(email));
+        ClinicDoctor affiliation = clinicDoctorRepository.findByClinic_IdAndDoctor_Uuid(clinic.getId(), doctorUuid)
+                .filter(row -> Boolean.TRUE.equals(row.getIsActive()))
+                .orElseThrow(() -> new ResourceNotFoundException("doctor", "uuid", doctorUuid));
+        if (isClinicOwnerDoctor(clinic, affiliation)) {
+            affiliation.setCanUseMessaging(true);
+        } else {
+            affiliation.setCanUseMessaging(canUseMessaging);
+        }
         return doctorModel(clinicDoctorRepository.save(affiliation));
     }
 
@@ -1317,7 +1396,7 @@ public class ClinicServiceImpl implements ClinicService {
         boolean enabled = user.isEnabled() && (user.getIsActive() == null || Boolean.TRUE.equals(user.getIsActive()));
         return new StaffMemberModel(user.getUuid(), user.getEmail(), fullName(user), membership.getRole(),
                 membership.getJoinedAt() == null ? null : membership.getJoinedAt().toString(), enabled,
-                membership.isCanEditInventory());
+                membership.isCanEditInventory(), membership.isCanUseMessaging());
     }
 
     private static boolean isStaffOnly(User user) {
@@ -1405,7 +1484,8 @@ public class ClinicServiceImpl implements ClinicService {
         Clinic clinic = access(clinicUuid, email);
         Map<String, PatientModel> activity = patientMap(clinic);
         Map<String, PatientModel> patients = new HashMap<>();
-        for (ClinicPetEnrollment enrollment : clinicPetEnrollmentRepository.findByClinic_IdAndIsActiveTrue(clinic.getId())) {
+        for (ClinicPetEnrollment enrollment : clinicPetEnrollmentRepository
+                .findByClinic_IdAndIsActiveTrue(clinic.getId())) {
             Pet pet = enrollment.getPet();
             if (pet == null || !Boolean.TRUE.equals(pet.getIsActive()) || isLegacyDoctorImport(pet)
                     || enrollment.getClinicOwner() == null) {
@@ -1546,16 +1626,19 @@ public class ClinicServiceImpl implements ClinicService {
         return owners.stream()
                 .map(owner -> toOwnerModel(owner, appointmentLocal))
                 .filter(o -> appointmentLocal || o.petCount() > 0)
-                .sorted(Comparator.comparing(ClinicOwnerModel::lastVisit, Comparator.nullsLast(Comparator.reverseOrder())))
+                .sorted(Comparator.comparing(ClinicOwnerModel::lastVisit,
+                        Comparator.nullsLast(Comparator.reverseOrder())))
                 .toList();
     }
 
     @Override
     @Transactional
     public PaginationModel<ClinicOwnerModel> pageOwners(String clinicUuid, String q, String email,
-            boolean emailOrIdOnly, boolean appointmentSearch, boolean appointmentLocal, Integer pageNumber, Integer pageSize) {
+            boolean emailOrIdOnly, boolean appointmentSearch, boolean appointmentLocal, Integer pageNumber,
+            Integer pageSize) {
         return PaginationSupport.slice(
-                listOwners(clinicUuid, q, email, emailOrIdOnly, appointmentSearch, appointmentLocal), pageNumber, pageSize);
+                listOwners(clinicUuid, q, email, emailOrIdOnly, appointmentSearch, appointmentLocal), pageNumber,
+                pageSize);
     }
 
     @Override
@@ -1873,7 +1956,8 @@ public class ClinicServiceImpl implements ClinicService {
     }
 
     /**
-     * Staff adding a pet to an existing owner (schedule / CRM) requires one-pet email consent.
+     * Staff adding a pet to an existing owner (schedule / CRM) requires one-pet
+     * email consent.
      * Walk-in does not use this path for OTP.
      */
     void requirePetConsentVerified(Clinic clinic, ClinicPetOwner owner, String petName) {
@@ -1922,6 +2006,10 @@ public class ClinicServiceImpl implements ClinicService {
                 .lastName(request.lastName() == null ? "" : request.lastName().trim())
                 .email(ownerEmail)
                 .phone(phoneDigits)
+                .phoneCountryCode("+91")
+                .whatsappCountryCode(blankToNull(request.whatsappCountryCode()))
+                .whatsappNumber(blankToNull(request.whatsappNumber()) == null ? null
+                        : validateOwnerWhatsapp(request.whatsappNumber()))
                 .alternatePhone(blankToNull(request.alternatePhone()) == null ? null
                         : ClinicOwnerUserLinkService.normalizePhoneDigits(request.alternatePhone()))
                 .address(blankToNull(request.address()))
@@ -1933,7 +2021,8 @@ public class ClinicServiceImpl implements ClinicService {
 
     @Override
     @Transactional
-    public ClinicOwnerModel updateOwner(String clinicUuid, String ownerUuid, com.kittyp.clinic.dto.ClinicDtos.UpdateOwnerRequest request, String email) {
+    public ClinicOwnerModel updateOwner(String clinicUuid, String ownerUuid,
+            com.kittyp.clinic.dto.ClinicDtos.UpdateOwnerRequest request, String email) {
         Clinic clinic = access(clinicUuid, email);
         requireOperational(clinic);
 
@@ -1941,7 +2030,8 @@ public class ClinicServiceImpl implements ClinicService {
                 .orElseThrow(() -> new ResourceNotFoundException("owner", "uuid", ownerUuid));
 
         if (owner.getLinkedUser() != null) {
-            throw new CustomException("Client is on kittyp platform and cannot be edited by the clinic.", HttpStatus.FORBIDDEN);
+            throw new CustomException("Client is on kittyp platform and cannot be edited by the clinic.",
+                    HttpStatus.FORBIDDEN);
         }
 
         String ownerEmail = ClinicOwnerUserLinkService.normalizeEmail(request.email());
@@ -1957,7 +2047,8 @@ public class ClinicServiceImpl implements ClinicService {
             if (clinicPetOwnerRepository.findByClinic_IdAndEmailIgnoreCaseAndIsActiveTrue(clinic.getId(), ownerEmail)
                     .filter(existing -> !existing.getId().equals(ownerId))
                     .isPresent()) {
-                throw new CustomException("Another client with this email already exists at this clinic", HttpStatus.CONFLICT);
+                throw new CustomException("Another client with this email already exists at this clinic",
+                        HttpStatus.CONFLICT);
             }
         } else if (!java.util.Objects.equals(phoneDigits, owner.getPhone())) {
             rejectUnattachedKittypContact(clinic, ownerEmail, phoneDigits);
@@ -1967,6 +2058,9 @@ public class ClinicServiceImpl implements ClinicService {
         owner.setLastName(request.lastName() == null ? "" : request.lastName().trim());
         owner.setEmail(ownerEmail);
         owner.setPhone(phoneDigits);
+        owner.setWhatsappCountryCode(blankToNull(request.whatsappCountryCode()));
+        owner.setWhatsappNumber(blankToNull(request.whatsappNumber()) == null ? null
+                : validateOwnerWhatsapp(request.whatsappNumber()));
         owner.setAlternatePhone(blankToNull(request.alternatePhone()) == null ? null
                 : ClinicOwnerUserLinkService.normalizePhoneDigits(request.alternatePhone()));
         owner.setAddress(blankToNull(request.address()));
@@ -2049,7 +2143,8 @@ public class ClinicServiceImpl implements ClinicService {
                     .filter(p -> !isLegacyDoctorImport(p))
                     .map(p -> toPetListModel(p, ownersByPetUuid.getOrDefault(p.getUuid(),
                             clinicPetEnrollmentRepository.findByClinic_IdAndPet_UuidAndIsActiveTrue(
-                                    clinic.getId(), p.getUuid()).map(ClinicPetEnrollment::getClinicOwner).orElse(null))))
+                                    clinic.getId(), p.getUuid()).map(ClinicPetEnrollment::getClinicOwner)
+                                    .orElse(null))))
                     .sorted(Comparator.comparing(ClinicPetListModel::lastVisit,
                             Comparator.nullsLast(Comparator.reverseOrder())))
                     .toList();
@@ -2067,7 +2162,8 @@ public class ClinicServiceImpl implements ClinicService {
         }
         return pets.stream()
                 .map(p -> toPetListModel(p, ownersByPetUuid.get(p.getUuid())))
-                .sorted(Comparator.comparing(ClinicPetListModel::lastVisit, Comparator.nullsLast(Comparator.reverseOrder())))
+                .sorted(Comparator.comparing(ClinicPetListModel::lastVisit,
+                        Comparator.nullsLast(Comparator.reverseOrder())))
                 .toList();
     }
 
@@ -2119,9 +2215,11 @@ public class ClinicServiceImpl implements ClinicService {
     @Override
     @Transactional
     public PaginationModel<ClinicPetListModel> pagePets(String clinicUuid, String q, String email,
-            boolean emailOrIdOnly, boolean appointmentSearch, boolean appointmentLocal, Integer pageNumber, Integer pageSize) {
+            boolean emailOrIdOnly, boolean appointmentSearch, boolean appointmentLocal, Integer pageNumber,
+            Integer pageSize) {
         return PaginationSupport.slice(
-                listPets(clinicUuid, q, email, emailOrIdOnly, appointmentSearch, appointmentLocal), pageNumber, pageSize);
+                listPets(clinicUuid, q, email, emailOrIdOnly, appointmentSearch, appointmentLocal), pageNumber,
+                pageSize);
     }
 
     private static boolean isLegacyDoctorImport(Pet pet) {
@@ -2130,8 +2228,10 @@ public class ClinicServiceImpl implements ClinicService {
     }
 
     /**
-     * Add-appointment search: public pet ID (e.g. 6UP32B), owner email, or owner UUID.
-     * Includes pets whose home clinic is elsewhere but who are enrolled here or on the
+     * Add-appointment search: public pet ID (e.g. 6UP32B), owner email, or owner
+     * UUID.
+     * Includes pets whose home clinic is elsewhere but who are enrolled here or on
+     * the
      * doctor's personal roster.
      */
     private List<Pet> petsMatchingEmailOrId(Clinic clinic, String q) {
@@ -2152,7 +2252,8 @@ public class ClinicServiceImpl implements ClinicService {
                 found.putIfAbsent(pet.getUuid(), pet);
             }
         }
-        for (ClinicPetEnrollment enrollment : clinicPetEnrollmentRepository.findByClinic_IdAndIsActiveTrue(clinic.getId())) {
+        for (ClinicPetEnrollment enrollment : clinicPetEnrollmentRepository
+                .findByClinic_IdAndIsActiveTrue(clinic.getId())) {
             Pet pet = enrollment.getPet();
             if (pet != null && appointmentIdMatches(needle, pet, enrollment.getClinicOwner())) {
                 found.putIfAbsent(pet.getUuid(), pet);
@@ -2497,14 +2598,30 @@ public class ClinicServiceImpl implements ClinicService {
                 .toList();
         int patientCount = (int) petModels.stream().filter(ClinicOwnerPetModel::clinicPatient).count();
         return new ClinicOwnerModel(owner.getUuid(), clinicOwnerName(owner), owner.getFirstName(), owner.getLastName(),
-                owner.getEmail(), formatClinicPhone(preferredOwnerPhone(owner)), formatClinicPhone(owner.getAlternatePhone()),
-                owner.getAddress(), sanitizeOwnerNotes(owner.getNotes()), linked, linkedUuid, patientCount, lastVisit,
+                owner.getEmail(), formatClinicPhone(preferredOwnerPhone(owner)),
+                formatClinicPhone(owner.getAlternatePhone()),
+                owner.getAddress(), sanitizeOwnerNotes(owner.getNotes()), linked,
+                linked ? owner.getLinkedUser().getPhoneCountryCode() : owner.getPhoneCountryCode(),
+                linked ? owner.getLinkedUser().getWhatsappNumber() : owner.getWhatsappNumber(),
+                linked ? owner.getLinkedUser().getWhatsappCountryCode() : owner.getWhatsappCountryCode(),
+                linkedUuid, patientCount, lastVisit,
                 petModels);
     }
 
+    private String validateOwnerWhatsapp(String value) {
+        String digits = ClinicOwnerUserLinkService.normalizePhoneDigits(value);
+        if (digits == null || !digits.matches("\\d{10}")) {
+            throw new CustomException("Owner WhatsApp number must be a valid 10-digit number",
+                    HttpStatus.BAD_REQUEST);
+        }
+        return digits;
+    }
+
     /**
-     * First time a KittyP client is linked and they have exactly one pet, enroll that pet.
-     * Several pets stay unattached until staff choose. Pets the owner adds later stay unattached
+     * First time a KittyP client is linked and they have exactly one pet, enroll
+     * that pet.
+     * Several pets stay unattached until staff choose. Pets the owner adds later
+     * stay unattached
      * until staff verify a pet-consent OTP.
      */
     private void attachSolePlatformPet(Clinic clinic, ClinicPetOwner owner) {
@@ -2525,7 +2642,8 @@ public class ClinicServiceImpl implements ClinicService {
         ClinicPetOwner owner = clinicPetOwnerRepository.findByUuidAndClinic_IdAndIsActiveTrue(ownerUuid, clinic.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("owner", "uuid", ownerUuid));
         if (owner.getLinkedUser() == null) {
-            throw new CustomException("Only a KittyP-linked client can associate existing pets", HttpStatus.BAD_REQUEST);
+            throw new CustomException("Only a KittyP-linked client can associate existing pets",
+                    HttpStatus.BAD_REQUEST);
         }
         if (petUuids == null || petUuids.isEmpty()) {
             throw new CustomException("Select at least one pet", HttpStatus.BAD_REQUEST);
@@ -2567,7 +2685,8 @@ public class ClinicServiceImpl implements ClinicService {
 
     private int clinicPatientCount(Clinic clinic, ClinicPetOwner owner) {
         Set<String> ids = new HashSet<>();
-        for (ClinicPetEnrollment enrollment : clinicPetEnrollmentRepository.findByClinic_IdAndIsActiveTrue(clinic.getId())) {
+        for (ClinicPetEnrollment enrollment : clinicPetEnrollmentRepository
+                .findByClinic_IdAndIsActiveTrue(clinic.getId())) {
             ClinicPetOwner enrolledOwner = enrollment.getClinicOwner();
             Pet pet = enrollment.getPet();
             if (enrolledOwner != null && enrolledOwner.getId().equals(owner.getId())
@@ -2660,7 +2779,10 @@ public class ClinicServiceImpl implements ClinicService {
                 formatPhone(owner), primaryAddress(owner), pet.getType(), pet.getBreed());
     }
 
-    /** Resolve a pet through this clinic's active relationship; keys may be UUIDs or patient numbers. */
+    /**
+     * Resolve a pet through this clinic's active relationship; keys may be UUIDs or
+     * patient numbers.
+     */
     private AccessiblePet resolveAccessiblePet(Clinic clinic, String petUuid, String email) {
         String key = petUuid == null ? "" : petUuid.trim();
         Optional<ClinicPetEnrollment> enrollment = clinicPetEnrollmentRepository
@@ -2696,7 +2818,8 @@ public class ClinicServiceImpl implements ClinicService {
         OwnerSummaryModel ownerSummary = ownerSummary(owner);
 
         Map<String, PatientPetModel> petsByUuid = new HashMap<>();
-        for (ClinicPetEnrollment enrollment : clinicPetEnrollmentRepository.findByClinic_IdAndIsActiveTrue(clinic.getId())) {
+        for (ClinicPetEnrollment enrollment : clinicPetEnrollmentRepository
+                .findByClinic_IdAndIsActiveTrue(clinic.getId())) {
             if (enrollment.getClinicOwner() == null || !enrollment.getClinicOwner().getId().equals(owner.getId())) {
                 continue;
             }
@@ -2710,7 +2833,8 @@ public class ClinicServiceImpl implements ClinicService {
                             p.resolveGlobalPetId(), p.getMicrochipNumber()));
         }
         List<PatientPetModel> pets = petsByUuid.values().stream()
-                .sorted(Comparator.comparing(PatientPetModel::petName, Comparator.nullsLast(String::compareToIgnoreCase)))
+                .sorted(Comparator.comparing(PatientPetModel::petName,
+                        Comparator.nullsLast(String::compareToIgnoreCase)))
                 .toList();
 
         String medicalKey = selected.getUuid();
@@ -2771,44 +2895,47 @@ public class ClinicServiceImpl implements ClinicService {
     @Override
     public PaginationModel<BookingModel> bookings(String clinicUuid, String status, int page, int size, String email) {
         Clinic clinic = access(clinicUuid, email);
-        BookingStatus bookingStatus = status == null || status.isBlank() ? null : BookingStatus.valueOf(status.toUpperCase());
+        BookingStatus bookingStatus = status == null || status.isBlank() ? null
+                : BookingStatus.valueOf(status.toUpperCase());
         Page<Booking> bookings = bookingDao.findByClinic(clinic.getId(), bookingStatus,
                 PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "slotStart")));
         return PaginationModel.<BookingModel>builder().models(bookings.map(this::bookingModel).toList())
-                .totalPages(bookings.getTotalPages()).totalElements(bookings.getTotalElements()).isFirst(bookings.isFirst())
+                .totalPages(bookings.getTotalPages()).totalElements(bookings.getTotalElements())
+                .isFirst(bookings.isFirst())
                 .isLast(bookings.isLast()).pageNumber(bookings.getNumber()).pageSize(bookings.getSize()).build();
     }
 
     @Override
-        public PaginationModel<RetentionAlertModel> retentionAlerts(String clinicUuid, Integer pageNumber, Integer pageSize,
+    public PaginationModel<RetentionAlertModel> retentionAlerts(String clinicUuid, Integer pageNumber, Integer pageSize,
             String status, String type, String email) {
         List<RetentionAlertModel> alerts = filterAndSortRetentionAlerts(retentionAlertCandidates(clinicUuid, email),
-            status, type);
+                status, type);
         return PaginationSupport.slice(alerts, pageNumber, pageSize);
-        }
+    }
 
-        static List<RetentionAlertModel> filterAndSortRetentionAlerts(List<RetentionAlertModel> alerts, String status,
+    static List<RetentionAlertModel> filterAndSortRetentionAlerts(List<RetentionAlertModel> alerts, String status,
             String type) {
         return alerts.stream()
-            .filter(alert -> status == null || status.isBlank() || status.equalsIgnoreCase(alert.status()))
-            .filter(alert -> type == null || type.isBlank() || type.equalsIgnoreCase(alert.type()))
-            .sorted(Comparator.comparing(RetentionAlertModel::dueInDays)
-                .thenComparing(RetentionAlertModel::type, Comparator.nullsLast(String::compareTo))
-                .thenComparing(RetentionAlertModel::petName, Comparator.nullsLast(String::compareTo))
-                .thenComparing(RetentionAlertModel::id))
-            .toList();
-        }
+                .filter(alert -> status == null || status.isBlank() || status.equalsIgnoreCase(alert.status()))
+                .filter(alert -> type == null || type.isBlank() || type.equalsIgnoreCase(alert.type()))
+                .sorted(Comparator.comparing(RetentionAlertModel::dueInDays)
+                        .thenComparing(RetentionAlertModel::type, Comparator.nullsLast(String::compareTo))
+                        .thenComparing(RetentionAlertModel::petName, Comparator.nullsLast(String::compareTo))
+                        .thenComparing(RetentionAlertModel::id))
+                .toList();
+    }
 
-        private List<RetentionAlertModel> retentionAlertCandidates(String clinicUuid, String email) {
+    private List<RetentionAlertModel> retentionAlertCandidates(String clinicUuid, String email) {
         Clinic clinic = access(clinicUuid, email);
-            Map<String, PatientModel> patients = patientMapPaged(clinic);
-            Set<String> patientUuids = patients.keySet();
+        Map<String, PatientModel> patients = patientMapPaged(clinic);
+        Set<String> patientUuids = patients.keySet();
         LocalDate today = LocalDate.now();
-            List<RetentionAlertModel> alerts = pagedDueSchedules(today.plusDays(90)).stream()
-                .filter(schedule -> patientUuids.contains(schedule.getPet().getUuid())).map(schedule -> vaccineAlert(schedule, today))
+        List<RetentionAlertModel> alerts = pagedDueSchedules(today.plusDays(90)).stream()
+                .filter(schedule -> patientUuids.contains(schedule.getPet().getUuid()))
+                .map(schedule -> vaccineAlert(schedule, today))
                 .collect(Collectors.toList());
 
-            patients.values().stream().filter(patient -> patient.lastVisit() != null
+        patients.values().stream().filter(patient -> patient.lastVisit() != null
                 && patient.lastVisit().toLocalDate().isBefore(today.minusDays(180))).forEach(patient -> alerts.add(
                         new RetentionAlertModel("lapsed-" + patient.petUuid(), patient.petUuid(), patient.petName(),
                                 patient.ownerName(), "LAPSED_VISIT", "No clinic visit in more than 180 days.",
@@ -2883,8 +3010,9 @@ public class ClinicServiceImpl implements ClinicService {
             throw new CustomException("Owner has no KittyP account to notify — share the alert manually",
                     HttpStatus.BAD_REQUEST);
         }
-        notificationLogRepository.save(NotificationLog.builder().user(owner).pet(pet).type(NotificationType.VACCINATION_DUE)
-                .payload(alert.message()).sentAt(LocalDateTime.now()).build());
+        notificationLogRepository
+                .save(NotificationLog.builder().user(owner).pet(pet).type(NotificationType.VACCINATION_DUE)
+                        .payload(alert.message()).sentAt(LocalDateTime.now()).build());
     }
 
     @Override
@@ -2896,7 +3024,8 @@ public class ClinicServiceImpl implements ClinicService {
 
     @Override
     @Transactional
-    public HealthEventModel createHealthEvent(String clinicUuid, String petUuid, HealthEventRequest request, String email) {
+    public HealthEventModel createHealthEvent(String clinicUuid, String petUuid, HealthEventRequest request,
+            String email) {
         Clinic clinic = access(clinicUuid, email);
         requireOperational(clinic);
         Pet pet = resolveAccessiblePet(clinic, petUuid, email).pet();
@@ -2940,7 +3069,8 @@ public class ClinicServiceImpl implements ClinicService {
             return all;
         }
         List<VaccineCatalogModel> filtered = all.stream()
-                .filter(v -> v.species() == null || v.species().isBlank() || v.species().equalsIgnoreCase(speciesFilter))
+                .filter(v -> v.species() == null || v.species().isBlank()
+                        || v.species().equalsIgnoreCase(speciesFilter))
                 .toList();
         return filtered.isEmpty() ? all : filtered;
     }
@@ -2953,15 +3083,16 @@ public class ClinicServiceImpl implements ClinicService {
         requireOperational(clinic);
         Pet pet = resolveAccessiblePet(clinic, petUuid, email).pet();
         VaccineMaster vaccine = vaccineMasterRepository.findById(request.vaccineMasterId())
-                .orElseThrow(() -> new ResourceNotFoundException("vaccine", "id", String.valueOf(request.vaccineMasterId())));
+                .orElseThrow(() -> new ResourceNotFoundException("vaccine", "id",
+                        String.valueOf(request.vaccineMasterId())));
         PetVaccineSchedule schedule = PetVaccineSchedule.builder()
                 .pet(pet)
                 .vaccine(vaccine)
                 .dueDate(request.dueDate())
                 .completed(false)
                 .build();
-        schedule=petVaccineScheduleDao.save(schedule);
-        scheduleVaccineAutomation(clinic,pet,schedule,vaccine);
+        schedule = petVaccineScheduleDao.save(schedule);
+        scheduleVaccineAutomation(clinic, pet, schedule, vaccine);
         return vaccineModel(schedule);
     }
 
@@ -2970,39 +3101,58 @@ public class ClinicServiceImpl implements ClinicService {
         String petName = pet.getName() == null || pet.getName().isBlank() ? "your pet" : pet.getName();
         String vaccineName = vaccine.getName() == null ? "vaccination" : vaccine.getName();
         String body = String.format("%s has a %s vaccination due", petName, vaccineName);
-        List<ClinicPetEnrollment> enrollments =
-                clinicPetEnrollmentRepository.findByPet_IdAndIsActiveTrue(pet.getId());
+        List<ClinicPetEnrollment> enrollments = clinicPetEnrollmentRepository.findByPet_IdAndIsActiveTrue(pet.getId());
         ClinicPetEnrollment enrollment = enrollments.size() == 1 ? enrollments.get(0) : null;
         ClinicPetOwner owner = enrollment == null ? null : enrollment.getClinicOwner();
-        String recipientName = owner == null ? "" : owner.getFirstName();
-        String email = owner == null ? null : owner.getEmail();
-        String phone = owner == null ? null : owner.getPhone();
+        User linkedUser = owner == null ? null : owner.getLinkedUser();
+        String recipientName = linkedUser != null && linkedUser.getFirstName() != null
+                ? linkedUser.getFirstName()
+                : owner == null ? "" : owner.getFirstName();
+        String email = linkedUser != null && linkedUser.getEmail() != null
+                && !linkedUser.getEmail().isBlank()
+                ? linkedUser.getEmail()
+                : owner == null ? null : owner.getEmail();
+        String phone = linkedUser == null
+                ? owner == null ? null
+                        : preferredPhone(owner.getWhatsappNumber(), owner.getPhone())
+                : linkedUser.getWhatsappNumber() != null && !linkedUser.getWhatsappNumber().isBlank()
+                        ? linkedUser.getWhatsappNumber()
+                        : linkedUser.getPhoneNumber();
+        MessageTenant tenant = messagingTenant(clinic);
+        if (tenant == null) return;
+        MessageTenantType tenantType = tenant.type();
+        Long tenantId = tenant.id();
         java.time.LocalDate today = LocalDate.now(ZoneId.of("Asia/Kolkata"));
         java.time.LocalDateTime sevenAt = schedule.getDueDate().minusDays(7).atStartOfDay();
-        java.time.LocalDateTime oneAt = schedule.getDueDate().minusDays(1).atStartOfDay();
+        if (sevenAt.toLocalDate().isBefore(today)) {
+            sevenAt = today.atStartOfDay();
+        }
+        java.time.LocalDateTime oneAt = schedule.getDueDate().isAfter(today)
+                ? schedule.getDueDate().minusDays(1).atStartOfDay()
+                : today.atStartOfDay();
         if (email != null && !email.isBlank()) {
-            if (!sevenAt.toLocalDate().isBefore(today)) {
-                automationMessageBridge.schedule(MessageTenantType.CLINIC, clinic.getId(),
+            if (schedule.getDueDate().isAfter(today.plusDays(1))) {
+                automationMessageBridge.schedule(tenantType, tenantId,
                         "VACCINE_REMINDER", "PET_VACCINE_SCHEDULE", sourceUuid, "SEVEN_DAY",
                         recipientName, petName, MessageChannel.EMAIL, email,
                         "Pet vaccination reminder", body, sevenAt);
             }
             if (!oneAt.toLocalDate().isBefore(today)) {
-                automationMessageBridge.schedule(MessageTenantType.CLINIC, clinic.getId(),
+                automationMessageBridge.schedule(tenantType, tenantId,
                         "VACCINE_REMINDER", "PET_VACCINE_SCHEDULE", sourceUuid, "ONE_DAY",
                         recipientName, petName, MessageChannel.EMAIL, email,
                         "Pet vaccination reminder", body, oneAt);
             }
         }
         if (phone != null && !phone.isBlank()) {
-            if (!sevenAt.toLocalDate().isBefore(today)) {
-                automationMessageBridge.schedule(MessageTenantType.CLINIC, clinic.getId(),
+            if (schedule.getDueDate().isAfter(today.plusDays(1))) {
+                automationMessageBridge.schedule(tenantType, tenantId,
                         "VACCINE_REMINDER", "PET_VACCINE_SCHEDULE", sourceUuid, "SEVEN_DAY",
                         recipientName, petName, MessageChannel.WHATSAPP, phone,
                         "Pet vaccination reminder", body, sevenAt);
             }
             if (!oneAt.toLocalDate().isBefore(today)) {
-                automationMessageBridge.schedule(MessageTenantType.CLINIC, clinic.getId(),
+                automationMessageBridge.schedule(tenantType, tenantId,
                         "VACCINE_REMINDER", "PET_VACCINE_SCHEDULE", sourceUuid, "ONE_DAY",
                         recipientName, petName, MessageChannel.WHATSAPP, phone,
                         "Pet vaccination reminder", body, oneAt);
@@ -3029,10 +3179,30 @@ public class ClinicServiceImpl implements ClinicService {
         if (request != null && request.certificateUrl() != null && !request.certificateUrl().isBlank()) {
             schedule.setCertificateUrl(request.certificateUrl().trim());
         }
-        schedule=petVaccineScheduleDao.save(schedule);
-        automationMessageBridge.cancelSource(MessageTenantType.CLINIC, clinic.getId(),
-                "PET_VACCINE_SCHEDULE", "VACCINE_SCHEDULE_" + schedule.getId());
+        schedule = petVaccineScheduleDao.save(schedule);
+        String sourceUuid = "VACCINE_SCHEDULE_" + schedule.getId();
+        MessageTenant tenant = messagingTenant(clinic);
+        if (tenant == null) return vaccineModel(schedule);
+        automationMessageBridge.cancelSource(tenant.type(), tenant.id(),
+                "PET_VACCINE_SCHEDULE", sourceUuid);
+        if (tenant.type() == MessageTenantType.DOCTOR) {
+            automationMessageBridge.cancelSource(MessageTenantType.CLINIC, clinic.getId(),
+                    "PET_VACCINE_SCHEDULE", sourceUuid);
+        }
         return vaccineModel(schedule);
+    }
+
+    private MessageTenant messagingTenant(Clinic clinic) {
+        if (clinic.getPracticeModel() == PracticeModel.PERSONAL_PRACTICE) return null;
+        return new MessageTenant(MessageTenantType.CLINIC, clinic.getId());
+    }
+
+    private static String preferredPhone(String whatsappNumber, String phoneNumber) {
+        return whatsappNumber != null && !whatsappNumber.isBlank()
+                ? whatsappNumber : phoneNumber;
+    }
+
+    private record MessageTenant(MessageTenantType type, Long id) {
     }
 
     private Clinic access(String clinicUuid, String email) {
@@ -3043,7 +3213,8 @@ public class ClinicServiceImpl implements ClinicService {
         User user = userDao.userByEmail(email);
         boolean owner = clinic.getOwner() != null && clinic.getOwner().getId().equals(user.getId());
         boolean staff = clinicStaffDao.isActiveMember(clinic.getId(), user.getId());
-        boolean doctor = clinicDoctorRepository.existsByClinic_IdAndDoctor_User_IdAndIsActiveTrue(clinic.getId(), user.getId());
+        boolean doctor = clinicDoctorRepository.existsByClinic_IdAndDoctor_User_IdAndIsActiveTrue(clinic.getId(),
+                user.getId());
         if (!owner && !staff && !doctor) {
             throw new AccessDeniedException("You do not have access to this clinic.");
         }
@@ -3051,7 +3222,8 @@ public class ClinicServiceImpl implements ClinicService {
     }
 
     /**
-     * Document URLs are tenant-isolated: the doctor themselves, or a clinic admin of
+     * Document URLs are tenant-isolated: the doctor themselves, or a clinic admin
+     * of
      * this clinic (owner or staff with ROLE_CLINIC_ADMIN). Staff-only and
      * cross-tenant admins affiliated only as doctors do not receive URLs.
      */
@@ -3139,6 +3311,19 @@ public class ClinicServiceImpl implements ClinicService {
         }
         throw new CustomException("You do not have permission to manage this clinic",
                 HttpStatus.FORBIDDEN);
+    }
+
+    private void requireOrganizationClinic(Clinic clinic) {
+        if (clinic.getPracticeModel() != PracticeModel.ORGANIZATION) {
+            throw new CustomException("Messaging is not available for private practices", HttpStatus.FORBIDDEN);
+        }
+    }
+
+    private void requireOrganizationClinicOwner(Clinic clinic, User user) {
+        requireOrganizationClinic(clinic);
+        if (clinic.getOwner() == null || !clinic.getOwner().getId().equals(user.getId())) {
+            throw new CustomException("Only the clinic owner can manage messaging access", HttpStatus.FORBIDDEN);
+        }
     }
 
     private boolean isClinicManager(Clinic clinic, User user) {
@@ -3362,7 +3547,9 @@ public class ClinicServiceImpl implements ClinicService {
                 clinic.getPhone(), clinic.getEmail(), clinic.getTimezone(), clinic.getOperatingHours(),
                 status, personal, waConfigured,
                 clinic.getCity(), clinic.getLatitude(), clinic.getLongitude(), clinic.getProfileImageUrl(),
-                clinic.getRejectionReason(), clinic.getPracticeModel() == null ? null : clinic.getPracticeModel().name());
+                clinic.getRejectionReason(),
+                clinic.getPracticeModel() == null ? null : clinic.getPracticeModel().name(),
+                clinic.getPracticeModel() != PracticeModel.PERSONAL_PRACTICE);
     }
 
     private static String whatsappTokenOrNull(Clinic clinic) {
@@ -3381,7 +3568,8 @@ public class ClinicServiceImpl implements ClinicService {
         for (Clinic owned : clinicDao.findAllByOwnerUserId(user.getId())) {
             if (owned.getPracticeModel() == PracticeModel.PERSONAL_PRACTICE) {
                 if (owned.getId() != null && !clinicDoctorRepository
-                        .existsByClinic_IdAndDoctor_User_IdAndRoleAndIsActiveTrue(owned.getId(), user.getId(), "owner")) {
+                        .existsByClinic_IdAndDoctor_User_IdAndRoleAndIsActiveTrue(owned.getId(), user.getId(),
+                                "owner")) {
                     clinicDoctorRepository.save(ClinicDoctor.builder()
                             .clinic(owned)
                             .doctor(profile)
@@ -3444,7 +3632,8 @@ public class ClinicServiceImpl implements ClinicService {
         boolean clinicOwner = isClinicOwnerDoctor(clinic, affiliation);
         boolean canEditInventory = clinicOwner || affiliation.isCanEditInventory();
         return new DoctorModel(doctor.getUuid(), doctor.getUser().getUuid(), fullName(doctor.getUser()),
-                doctor.getUser().getEmail(), doctor.getSpecialization() == null ? null : doctor.getSpecialization().name(),
+                doctor.getUser().getEmail(),
+                doctor.getSpecialization() == null ? null : doctor.getSpecialization().name(),
                 affiliation.getRole(), affiliation.getIsActive(),
                 doctor.getStatus() == null ? null : doctor.getStatus().name(), doctor.getPhotoUrl(),
                 rating, reviews, ratingLabel(rating),
@@ -3453,7 +3642,8 @@ public class ClinicServiceImpl implements ClinicService {
                 doctor.getRegistrationNumber(),
                 clinic == null ? null : clinic.getUuid(),
                 canEditInventory,
-                clinicOwner);
+                clinicOwner,
+                clinicOwner || affiliation.isCanUseMessaging());
     }
 
     private static boolean isClinicOwnerDoctor(Clinic clinic, ClinicDoctor affiliation) {

@@ -39,6 +39,7 @@ import com.kittyp.user.dto.ProfileOtpVerifyRequest;
 import com.kittyp.user.dto.UpdatePasswordDto;
 import com.kittyp.user.dto.UserDetailDto;
 import com.kittyp.user.entity.User;
+import com.kittyp.user.enums.ERole;
 import com.kittyp.user.entity.UserFcmToken;
 import com.kittyp.user.entity.UserRole;
 import com.kittyp.user.entity.Pet;
@@ -128,18 +129,20 @@ public class UserServiceImpl implements UserService {
 				&& !userDetailDto.getEmail().trim().equalsIgnoreCase(user.getEmail());
 		boolean phoneChanging = isPhoneChanging(user, userDetailDto);
 		boolean whatsappChanging = isWhatsappChanging(user, userDetailDto);
+		if (phoneChanging) requirePetParent(user);
+		if (whatsappChanging) requirePetParent(user);
 
 		if (phoneChanging) {
 			String local = userDetailDto.getPhoneNumber() == null ? "" : userDetailDto.getPhoneNumber().trim();
 			if (!local.matches("\\d{10}")) {
 				throw new CustomException("Phone number must be exactly 10 digits", HttpStatus.BAD_REQUEST);
 			}
-			if (whatsappChanging) {
-				String whatsappLocal = userDetailDto.getWhatsappNumber() == null
-						? "" : userDetailDto.getWhatsappNumber().trim();
-				if (!whatsappLocal.matches("\\d{10}")) {
-					throw new CustomException("WhatsApp number must be exactly 10 digits", HttpStatus.BAD_REQUEST);
-				}
+		}
+		if (whatsappChanging) {
+			String whatsappLocal = userDetailDto.getWhatsappNumber() == null
+				? "" : userDetailDto.getWhatsappNumber().trim();
+			if (!whatsappLocal.matches("\\d{10}")) {
+				throw new CustomException("WhatsApp number must be exactly 10 digits", HttpStatus.BAD_REQUEST);
 			}
 		}
 
@@ -208,7 +211,7 @@ public class UserServiceImpl implements UserService {
 		}
 
 		user = userDao.saveUser(user);
-		if (emailChanging || phoneChanging) {
+		if (emailChanging || phoneChanging || whatsappChanging) {
 			clinicOwnerUserLinkService.linkUserToClinicOwners(user);
 		}
 		logger.info("User details updated successfully for email: {}", user.getEmail());
@@ -287,6 +290,7 @@ public class UserServiceImpl implements UserService {
 		}
 
 		if ("PHONE".equals(channel)) {
+			requirePetParent(user);
 			if (request.getPhone() == null || request.getPhone().isBlank()) {
 				throw new CustomException("Phone is required", HttpStatus.BAD_REQUEST);
 			}
@@ -307,6 +311,7 @@ public class UserServiceImpl implements UserService {
 		}
 
 		if ("WHATSAPP".equals(channel)) {
+			requirePetParent(user);
 			if (request.getPhone() == null || request.getPhone().isBlank()) {
 				throw new CustomException("WhatsApp number is required", HttpStatus.BAD_REQUEST);
 			}
@@ -340,6 +345,7 @@ public class UserServiceImpl implements UserService {
 						VerificationCodeService.profileEmailVerifiedKey(user.getUuid(), newEmail));
 			}
 		} else if ("PHONE".equals(channel)) {
+			requirePetParent(user);
 			String phone = request.getPhone() == null ? "" : request.getPhone().trim();
 			ok = msg91OtpVerifyService.verifyOtp(request.getAccessToken());
 			if (ok) {
@@ -347,6 +353,7 @@ public class UserServiceImpl implements UserService {
 						VerificationCodeService.profilePhoneVerifiedKey(user.getUuid(), phone));
 			}
 		} else if ("WHATSAPP".equals(channel)) {
+			requirePetParent(user);
 			String phone = request.getPhone() == null ? "" : request.getPhone().trim();
 			ok = verificationCodeService.verifyCode(
 					VerificationCodeService.profileWhatsappOtpKey(user.getUuid(), phone), request.getCode(), true);
@@ -370,6 +377,16 @@ public class UserServiceImpl implements UserService {
 			throw new CustomException("User not found", HttpStatus.NOT_FOUND);
 		}
 		return user;
+	}
+
+	private static void requirePetParent(User user) {
+		boolean petParent = user.getUserRoles() != null && user.getUserRoles().stream()
+				.anyMatch(userRole -> userRole.getRole() != null
+						&& ERole.ROLE_USER.equals(userRole.getRole().getName()));
+		if (!petParent) {
+			throw new CustomException("WhatsApp contact verification is currently available only to pet parents",
+					HttpStatus.FORBIDDEN);
+		}
 	}
 
 	private static boolean isPhoneChanging(User user, UserDetailDto dto) {

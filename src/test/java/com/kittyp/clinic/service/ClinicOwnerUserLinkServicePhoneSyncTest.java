@@ -48,6 +48,9 @@ class ClinicOwnerUserLinkServicePhoneSyncTest {
 	@Test
 	void syncOwnerPhoneFromUser_replacesPlaceholder() {
 		User user = user(1L, "parent@example.com", "9876543210");
+		user.setPhoneCountryCode("+91");
+		user.setWhatsappCountryCode("+91");
+		user.setWhatsappNumber("9123456789");
 		ClinicPetOwner owner = owner(10L, "parent@example.com", KeyConstant.PLACEHOLDER_PHONE, user);
 
 		when(clinicPetOwnerRepository.save(any(ClinicPetOwner.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -58,17 +61,41 @@ class ClinicOwnerUserLinkServicePhoneSyncTest {
 		ArgumentCaptor<ClinicPetOwner> captor = ArgumentCaptor.forClass(ClinicPetOwner.class);
 		verify(clinicPetOwnerRepository).save(captor.capture());
 		assertEquals("9876543210", captor.getValue().getPhone());
+		assertEquals("+91", captor.getValue().getPhoneCountryCode());
+		assertEquals("9123456789", captor.getValue().getWhatsappNumber());
+		assertEquals("+91", captor.getValue().getWhatsappCountryCode());
 	}
 
 	@Test
 	void syncOwnerPhoneFromUser_noOpWhenAlreadyMatches() {
 		User user = user(1L, "parent@example.com", "9876543210");
+		user.setPhoneCountryCode("+91");
 		ClinicPetOwner owner = owner(10L, "parent@example.com", "9876543210", user);
+		owner.setPhoneCountryCode("+91");
 
 		ClinicPetOwner updated = service.syncOwnerPhoneFromUser(owner, user);
 
 		assertEquals("9876543210", updated.getPhone());
 		verify(clinicPetOwnerRepository, never()).save(any());
+	}
+
+	@Test
+	void syncOwnerPhoneFromUser_updatesWhatsAppEvenWhenPhoneIsUnchanged() {
+		User user = user(1L, "parent@example.com", "9876543210");
+		user.setPhoneCountryCode("+91");
+		user.setWhatsappCountryCode("+1");
+		user.setWhatsappNumber("9123456789");
+		ClinicPetOwner owner = owner(10L, "parent@example.com", "9876543210", user);
+		owner.setPhoneCountryCode("+91");
+		owner.setWhatsappCountryCode("+91");
+		owner.setWhatsappNumber("9000000000");
+		when(clinicPetOwnerRepository.save(any(ClinicPetOwner.class))).thenAnswer(inv -> inv.getArgument(0));
+
+		service.syncOwnerPhoneFromUser(owner, user);
+
+		assertEquals("9123456789", owner.getWhatsappNumber());
+		assertEquals("+1", owner.getWhatsappCountryCode());
+		verify(clinicPetOwnerRepository).save(owner);
 	}
 
 	@Test

@@ -46,10 +46,10 @@ public class ZeptoMailSender implements IEmailSender<ZeptoMailDto, ZeptoMailResp
 	public ZeptoMailResponseModel sendEmail(ZeptoMailDto zeptoMailDto) {
 		ZohoMailRequest request = new ZohoMailRequest();
         request.setTemplateKey(zeptoMailDto.getTemplateKey());
+		request.setSubject(zeptoMailDto.getSubject());
         if (zeptoMailDto.getMessage() != null && !zeptoMailDto.getMessage().isBlank()) {
 			request.setTemplateKey(null);
 			request.setTextBody(zeptoMailDto.getMessage());
-			request.setSubject(zeptoMailDto.getSubject());
         }
 //        request.setBounceAddress("bounce@yourdomain.com");
         Map<String, Object> mergeInfo = new HashMap<>();
@@ -76,7 +76,7 @@ public class ZeptoMailSender implements IEmailSender<ZeptoMailDto, ZeptoMailResp
 				? env.getProperty("zoho.email.send.url", env.getProperty(AppConstant.ZOHO_EMAIL_SEND_URL))
 				: env.getProperty(AppConstant.ZOHO_EMAIL_SEND_URL);
         ClinicEmailUsageService.Reservation reservation = null;
-        if (zeptoMailDto.getClinicAccountId() != null) {
+        if (usesLegacyEmailAllowance(zeptoMailDto)) {
             reservation = clinicEmailUsageService.reserve(zeptoMailDto.getClinicAccountId(),
                     zeptoMailDto.getRecipientEmail(), emailType(zeptoMailDto));
             if (!reservation.allowed()) {
@@ -112,6 +112,10 @@ public class ZeptoMailSender implements IEmailSender<ZeptoMailDto, ZeptoMailResp
         }
         return response;
 	}
+
+    static boolean usesLegacyEmailAllowance(ZeptoMailDto mail) {
+        return mail.getClinicAccountId() != null && !mail.isMessagingWalletFunded();
+    }
 
     private static String emailType(ZeptoMailDto mail) {
         if (mail.getType() != null && !mail.getType().isBlank()) {

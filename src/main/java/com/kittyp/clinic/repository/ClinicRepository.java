@@ -31,6 +31,7 @@ public interface ClinicRepository extends JpaRepository<Clinic, Long> {
 
     @Query("SELECT c FROM Clinic c LEFT JOIN FETCH c.owner")
     List<Clinic> findAllFetchOwner();
+    List<Clinic> findAllByPracticeModel(PracticeModel practiceModel);
 
     @Query("""
             SELECT c FROM Clinic c LEFT JOIN FETCH c.owner

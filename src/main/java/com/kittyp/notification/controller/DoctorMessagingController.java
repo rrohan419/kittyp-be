@@ -11,12 +11,9 @@ import com.kittyp.common.constants.ResponseMessage;
 import com.kittyp.common.dto.ApiResponse;
 import com.kittyp.common.dto.SuccessResponse;
 import com.kittyp.common.exception.CustomException;
-import com.kittyp.doctor.dao.DoctorProfileDao;
-import com.kittyp.doctor.entity.DoctorProfile;
 import com.kittyp.notification.enums.MessageTenantType;
 import com.kittyp.notification.model.MessagingDtos.*;
 import com.kittyp.notification.service.MessagingLifecycleService;
-import com.kittyp.user.dao.UserDao;
 import lombok.RequiredArgsConstructor;
 
 @RestController
@@ -25,8 +22,6 @@ import lombok.RequiredArgsConstructor;
 @PreAuthorize(KeyConstant.IS_ROLE_DOCTOR)
 public class DoctorMessagingController {
     private final MessagingLifecycleService service;
-    private final DoctorProfileDao doctorProfiles;
-    private final UserDao userDao;
     private final ApiResponse<?> response;
 
     @GetMapping("/overview") public ResponseEntity<SuccessResponse<Overview>> overview() {
@@ -89,9 +84,9 @@ public class DoctorMessagingController {
     }
 
     private Long tenantId() {
-        DoctorProfile profile=doctorProfiles.findByUserId(userDao.userByEmail(email()).getId());
-        if(profile==null) throw new CustomException("Doctor profile not found",HttpStatus.NOT_FOUND);
-        return profile.getId();
+        throw new CustomException(
+                "Messaging is available only through an organization clinic where the owner granted access",
+                HttpStatus.FORBIDDEN);
     }
     private String email(){ return SecurityContextHolder.getContext().getAuthentication().getName(); }
     private <T> ResponseEntity<SuccessResponse<T>> ok(T data){ return ok(data,HttpStatus.OK); }

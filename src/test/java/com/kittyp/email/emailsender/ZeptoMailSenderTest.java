@@ -1,7 +1,9 @@
 package com.kittyp.email.emailsender;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -16,6 +18,18 @@ import com.kittyp.email.dto.ZeptoMailDto;
 import com.kittyp.email.service.ClinicEmailUsageService;
 
 class ZeptoMailSenderTest {
+    @Test
+    void onlyLegacyEmailsConsumeTheClinicEmailAllowance() {
+        ZeptoMailDto legacy = new ZeptoMailDto();
+        legacy.setClinicAccountId(9L);
+        ZeptoMailDto walletFunded = new ZeptoMailDto();
+        walletFunded.setClinicAccountId(9L);
+        walletFunded.setMessagingWalletFunded(true);
+
+        assertTrue(ZeptoMailSender.usesLegacyEmailAllowance(legacy));
+        assertFalse(ZeptoMailSender.usesLegacyEmailAllowance(walletFunded));
+    }
+
     @Test
     void blocksProviderCallWhenPracticeHasNoEmailCreditsLeft() {
         RestClient restClient = mock(RestClient.class);

@@ -26,7 +26,10 @@ public class MessagingTemplateCatalogService {
                 .filter(template->!MessageChannel.WHATSAPP.name().equalsIgnoreCase(template.channel()))
                 .toList());
         templates.addAll(kittypWhatsAppMessaging.listApprovedTemplates());
-        return templates.stream().filter(this::valid).toList();
+        return templates.stream()
+                .filter(this::valid)
+                .filter(template->!isDocumentTemplate(template))
+                .toList();
     }
 
     private List<ApprovedTemplate> configuredTemplates() {
@@ -40,12 +43,25 @@ public class MessagingTemplateCatalogService {
     }
     public ApprovedTemplate require(MessageChannel channel,String id) {
         if(channel==MessageChannel.WHATSAPP) {
-            return kittypWhatsAppMessaging.requireApprovedTemplate(id);
+            ApprovedTemplate template=kittypWhatsAppMessaging.requireApprovedTemplate(id);
+            if(isDocumentTemplate(template)) {
+                throw new CustomException(
+                        "Document templates such as invoices can only be sent from Billing",
+                        HttpStatus.BAD_REQUEST);
+            }
+            return template;
         }
         Optional<ApprovedTemplate> found=configuredTemplates().stream().filter(t->t.id().equals(id)
                 && t.channel().equalsIgnoreCase(channel.name())).findFirst();
         return found.orElseThrow(()->new CustomException(
                 "No approved "+channel+" template is configured for this template id",HttpStatus.SERVICE_UNAVAILABLE));
+    }
+    private boolean isDocumentTemplate(ApprovedTemplate template) {
+        if(template.requiresDocument()) return true;
+        if(!MessageChannel.WHATSAPP.name().equalsIgnoreCase(template.channel())) return false;
+        String invoiceName=environment.getProperty("whatsapp.invoice-template","invoice");
+        return StringUtils.hasText(invoiceName)
+                && invoiceName.trim().equalsIgnoreCase(template.name());
     }
     private boolean valid(ApprovedTemplate t) {
         if(t==null||!StringUtils.hasText(t.id())||!t.id().matches("[A-Za-z0-9_-]{1,100}")

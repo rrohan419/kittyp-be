@@ -17,6 +17,7 @@ import com.kittyp.clinic.entity.Clinic;
 import com.kittyp.clinic.entity.ClinicPetEnrollment;
 import com.kittyp.clinic.entity.ClinicPetOwner;
 import com.kittyp.clinic.repository.ClinicPetEnrollmentRepository;
+import com.kittyp.clinic.enums.PracticeModel;
 import com.kittyp.common.exception.CustomException;
 import com.kittyp.common.exception.ResourceNotFoundException;
 import com.kittyp.email.service.ZeptoMailService;
@@ -179,6 +180,7 @@ public class PetReminderService {
         int sent = 0;
         for (PetVaccineSchedule schedule : petVaccineScheduleRepository.findPendingReminders(today, today.plusDays(7))) {
             long daysLeft = ChronoUnit.DAYS.between(today, schedule.getDueDate());
+            ensureVaccineAutomation(schedule, today, daysLeft);
             boolean oneDay = daysLeft <= 1;
             if (oneDay ? schedule.getOneDaySentAt() != null : schedule.getSevenDaySentAt() != null) {
                 continue;
@@ -203,6 +205,56 @@ public class PetReminderService {
         return sent;
     }
 
+    private void ensureVaccineAutomation(PetVaccineSchedule schedule, LocalDate today, long daysLeft) {
+        Pet pet = schedule.getPet();
+        if (pet == null || schedule.getVaccine() == null || pet.getUuid() == null) return;
+        List<ClinicPetEnrollment> enrollments = clinicPetEnrollmentRepository.findByPet_IdAndIsActiveTrue(pet.getId());
+        ClinicPetEnrollment enrollment = enrollments.size() == 1 ? enrollments.get(0) : null;
+        Clinic clinic = enrollment == null ? null : enrollment.getClinic();
+        MessageTenant tenant = automationTenant(clinic);
+        if (tenant == null) return;
+        User user = userDao.findOptionalByPetUuid(pet.getUuid()).orElse(null);
+        ClinicPetOwner owner = enrollment == null ? null : enrollment.getClinicOwner();
+        if (user == null && owner == null) return;
+        String recipientName = user != null ? user.getFirstName() : owner.getFirstName();
+        String email = user != null ? user.getEmail() : owner.getEmail();
+        String phone = user != null
+                ? preferredPhone(user.getWhatsappNumber(), user.getPhoneNumber())
+                : preferredPhone(owner.getWhatsappNumber(), owner.getPhone());
+        String petName = pet.getName() == null || pet.getName().isBlank() ? "your pet" : pet.getName();
+        String vaccineName = schedule.getVaccine().getName() == null
+                ? "vaccination" : schedule.getVaccine().getName();
+        String sourceUuid = "VACCINE_SCHEDULE_" + schedule.getId();
+        String body = String.format("%s has a %s vaccination due", petName, vaccineName);
+        if (daysLeft > 1) {
+            LocalDateTime sevenAt = schedule.getDueDate().minusDays(7).atStartOfDay();
+            scheduleVaccineStage(tenant, sourceUuid, recipientName, petName, email, phone, body,
+                    sevenAt.toLocalDate().isBefore(today) ? today.atStartOfDay() : sevenAt,
+                    today, "SEVEN_DAY");
+        }
+        LocalDateTime oneAt = schedule.getDueDate().isAfter(today)
+                ? schedule.getDueDate().minusDays(1).atStartOfDay()
+                : today.atStartOfDay();
+        scheduleVaccineStage(tenant, sourceUuid, recipientName, petName, email, phone, body,
+                oneAt.toLocalDate().isBefore(today) ? today.atStartOfDay() : oneAt, today, "ONE_DAY");
+    }
+
+    private void scheduleVaccineStage(MessageTenant tenant, String sourceUuid, String recipientName,
+            String petName, String email, String phone, String body, LocalDateTime scheduledAt,
+            LocalDate today, String stage) {
+        if (scheduledAt.toLocalDate().isBefore(today)) return;
+        if (email != null && !email.isBlank()) {
+            automationMessageBridge.schedule(tenant.type(), tenant.id(), "VACCINE_REMINDER",
+                    "PET_VACCINE_SCHEDULE", sourceUuid, stage, recipientName, petName,
+                    MessageChannel.EMAIL, email, "Pet vaccination reminder", body, scheduledAt);
+        }
+        if (phone != null && !phone.isBlank()) {
+            automationMessageBridge.schedule(tenant.type(), tenant.id(), "VACCINE_REMINDER",
+                    "PET_VACCINE_SCHEDULE", sourceUuid, stage, recipientName, petName,
+                    MessageChannel.WHATSAPP, phone, "Pet vaccination reminder", body, scheduledAt);
+        }
+    }
+
     private boolean dispatchVaccineSchedule(PetVaccineSchedule schedule, long daysLeft, String stage) {
         Pet pet = schedule.getPet();
         if (pet == null || schedule.getVaccine() == null || pet.getUuid() == null) {
@@ -219,8 +271,7 @@ public class PetReminderService {
         }
         String email = user != null ? user.getEmail() : owner.getEmail();
         String phone = user != null
-                ? (user.getWhatsappNumber() != null && !user.getWhatsappNumber().isBlank()
-                        ? user.getWhatsappNumber() : user.getPhoneNumber())
+                ? preferredPhone(user.getWhatsappNumber(), user.getPhoneNumber())
                 : owner.getPhone();
         String name = user != null ? user.getFirstName() : owner.getFirstName();
         Clinic clinic = enrollment == null ? null : enrollment.getClinic();
@@ -234,8 +285,9 @@ public class PetReminderService {
         String title = "Pet vaccination reminder";
         String message = String.format("%s has a %s vaccination due %s", petName, vaccineName, dueLabel);
         String sourceUuid = "VACCINE_SCHEDULE_" + schedule.getId();
-        MessageTenantType tenantType = clinic == null ? null : MessageTenantType.CLINIC;
-        Long tenantId = clinic == null ? null : clinic.getId();
+        MessageTenant tenant = automationTenant(clinic);
+        MessageTenantType tenantType = tenant == null ? null : tenant.type();
+        Long tenantId = tenant == null ? null : tenant.id();
         boolean attempted = false;
         if (user != null && email != null && !email.isBlank()) {
             attempted = userService.sendPushNotification(email, title, message);
@@ -290,8 +342,9 @@ public class PetReminderService {
         User user = reminder.getUser();
         Pet pet = reminder.getPet();
         Clinic clinic = resolveClinic(pet);
-        MessageTenantType tenantType = clinic == null ? null : MessageTenantType.CLINIC;
-        Long tenantId = clinic == null ? null : clinic.getId();
+        MessageTenant tenant = automationTenant(clinic);
+        MessageTenantType tenantType = tenant == null ? null : tenant.type();
+        Long tenantId = tenant == null ? null : tenant.id();
         String petName = pet != null ? pet.getName() : "your pet";
         String typeLabel = reminder.getType() == null ? "reminder" : reminder.getType().name().toLowerCase();
         String title = "Pet " + typeLabel + " reminder";
@@ -403,8 +456,10 @@ public class PetReminderService {
     private void scheduleAutomation(PetReminder reminder) {
         Clinic clinic = resolveClinic(reminder.getPet());
         if (clinic == null) return;
-        MessageTenantType tenantType = MessageTenantType.CLINIC;
-        Long tenantId = clinic.getId();
+        MessageTenant tenant = automationTenant(clinic);
+        if (tenant == null) return;
+        MessageTenantType tenantType = tenant.type();
+        Long tenantId = tenant.id();
         String petName = reminder.getPet() == null || reminder.getPet().getName() == null
                 ? "your pet" : reminder.getPet().getName();
         String typeLabel = reminder.getType() == null ? "reminder" : reminder.getType().name().toLowerCase();
@@ -448,12 +503,27 @@ public class PetReminderService {
     private void cancelAutomation(PetReminder reminder) {
         Clinic clinic = resolveClinic(reminder.getPet());
         if (clinic == null) return;
-        automationMessageBridge.cancelSource(MessageTenantType.CLINIC, clinic.getId(),
+        MessageTenant tenant = automationTenant(clinic);
+        if (tenant == null) return;
+        automationMessageBridge.cancelSource(tenant.type(), tenant.id(),
                 "PET_REMINDER", reminder.getUuid());
     }
 
+    private MessageTenant automationTenant(Clinic clinic) {
+        if (clinic == null) return null;
+        if (clinic.getPracticeModel() == PracticeModel.PERSONAL_PRACTICE) return null;
+        return new MessageTenant(MessageTenantType.CLINIC, clinic.getId());
+    }
+
+    private record MessageTenant(MessageTenantType type, Long id) {}
+
     private String typeLabel(PetReminder reminder) {
         return reminder.getType() == null ? "reminder" : reminder.getType().name().toLowerCase();
+    }
+
+    private static String preferredPhone(String whatsappNumber, String phoneNumber) {
+        return whatsappNumber != null && !whatsappNumber.isBlank()
+                ? whatsappNumber : phoneNumber;
     }
 
     private PetReminderModel toModel(PetReminder reminder) {

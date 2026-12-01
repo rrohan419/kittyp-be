@@ -18,6 +18,10 @@ public class PetReminderScheduler {
 
     @EventListener(ApplicationReadyEvent.class)
     public void reconcileOnStartup() {
+        int disabled = automationMessageBridge.disablePersonalPracticeReminderAutomations();
+        if (disabled > 0) {
+            log.info("Disabled {} pending personal-practice messaging records", disabled);
+        }
         int cancelled = automationMessageBridge.cancelExpiredReminderAutomations();
         if (cancelled > 0) {
             log.info("Cancelled {} expired reminder automation stages", cancelled);

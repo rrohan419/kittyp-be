@@ -131,6 +131,31 @@ instead of being marked complete. Clinic-wide pause and per-automation settings 
 
 ## Sender ownership and readiness
 
+## Messaging entitlement
+
+The messaging dashboard is available only to clinics with an `ORGANIZATION` practice model. The clinic owner
+has access automatically. Owners can grant or revoke dashboard access for active staff and doctors with:
+
+- `PATCH /api/v1/clinic/{clinicUuid}/staff/{userUuid}/messaging`
+- `PATCH /api/v1/clinic/{clinicUuid}/doctors/{doctorUuid}/messaging`
+
+Both endpoints accept `{ "canUseMessaging": true }`. Existing staff and doctor memberships default to
+`false`, so the production rollout does not grant access implicitly. Credit purchases remain owner-only.
+The doctor-specific `/doctor/messaging` routes intentionally reject access; an affiliated doctor uses the
+clinic messaging route after the owner grants access.
+
+Dashboard messages are isolated from the legacy transactional email allowance. Existing clinic emails
+continue to use their original 2,000-message monthly tracking, while dashboard email crediting uses the
+messaging wallet. `/clinic/{clinicUuid}/messaging/communications` combines both histories for the
+authorized clinic dashboard.
+
+Before production deployment, apply:
+
+- `scripts/create_messaging_dashboard.sql`
+- `scripts/add_clinic_messaging_access.sql`
+
+These scripts use additive `IF NOT EXISTS`/default-false changes so existing users and records remain intact.
+
 | Setting | Purpose |
 |---------|---------|
 | `WHATSAPP_TOKEN` | Kittyp's server-side permanent access token |

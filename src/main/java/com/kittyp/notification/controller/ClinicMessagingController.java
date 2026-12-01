@@ -15,6 +15,7 @@ import com.kittyp.common.dto.SuccessResponse;
 import com.kittyp.notification.enums.MessageTenantType;
 import com.kittyp.notification.model.MessagingDtos.*;
 import com.kittyp.notification.service.MessagingLifecycleService;
+import com.kittyp.notification.service.ClinicCommunicationHistoryService;
 import lombok.RequiredArgsConstructor;
 
 @RestController
@@ -23,6 +24,7 @@ import lombok.RequiredArgsConstructor;
 @PreAuthorize("hasAnyRole('ROLE_DOCTOR','ROLE_CLINIC_ADMIN','ROLE_CLINIC_STAFF')")
 public class ClinicMessagingController {
     private final MessagingLifecycleService service;
+    private final ClinicCommunicationHistoryService historyService;
     private final ClinicService clinicService;
     private final ClinicRepository clinicRepository;
     private final ApiResponse<?> response;
@@ -36,6 +38,12 @@ public class ClinicMessagingController {
     public ResponseEntity<SuccessResponse<java.util.List<MessageModel>>> list(
             @PathVariable String clinicUuid, @RequestParam(defaultValue = "history") String view) {
         return ok(service.list(MessageTenantType.CLINIC, tenantId(clinicUuid), view));
+    }
+
+    @GetMapping("/communications")
+    public ResponseEntity<SuccessResponse<java.util.List<CommunicationHistoryModel>>> communications(
+            @PathVariable String clinicUuid) {
+        return ok(historyService.history(tenantId(clinicUuid)));
     }
 
     @PostMapping("/messages")
@@ -119,6 +127,7 @@ public class ClinicMessagingController {
     @PostMapping("/credits/purchase")
     public ResponseEntity<SuccessResponse<PurchaseModel>> purchase(
             @PathVariable String clinicUuid, @RequestBody @jakarta.validation.Valid PurchaseRequest request) {
+        clinicService.requireMessagingBillingAccess(clinicUuid, email());
         return ok(service.createPurchase(MessageTenantType.CLINIC, tenantId(clinicUuid), request.effectiveChannel(),
                 request.bundleId()), HttpStatus.CREATED);
     }
@@ -127,11 +136,12 @@ public class ClinicMessagingController {
     @PostMapping("/credits/purchase/verify")
     public ResponseEntity<SuccessResponse<PurchaseModel>> verify(
             @PathVariable String clinicUuid, @RequestBody @jakarta.validation.Valid VerifyPurchaseRequest request) {
+        clinicService.requireMessagingBillingAccess(clinicUuid, email());
         return ok(service.verifyPurchase(MessageTenantType.CLINIC, tenantId(clinicUuid), request, email()));
     }
 
     private Long tenantId(String clinicUuid) {
-        clinicService.get(clinicUuid, email()); // Clinic membership/ownership authorization is mandatory.
+        clinicService.requireMessagingAccess(clinicUuid, email());
         return clinicRepository.findByUuid(clinicUuid).getId();
     }
 

@@ -28,6 +28,7 @@ import com.kittyp.clinic.repository.ClinicDoctorRepository;
 import com.kittyp.clinic.repository.ClinicPetEnrollmentRepository;
 import com.kittyp.clinic.repository.ClinicPetOwnerRepository;
 import com.kittyp.clinic.repository.ClinicRepository;
+import com.kittyp.common.constants.KeyConstant;
 import com.kittyp.common.exception.CustomException;
 import com.kittyp.common.exception.ResourceNotFoundException;
 import com.kittyp.common.model.PaginationModel;
@@ -294,11 +295,6 @@ public class TreatmentInvoiceService {
 
     public ConsultationInvoice sendInvoiceWhatsApp(
             ConsultationInvoice invoice, String overridePhone, boolean resendConfirmed) {
-        if (invoice.getWhatsappSentAt() != null && !resendConfirmed) {
-            throw new CustomException(
-                    "This invoice was already sent on WhatsApp. Confirm resend to send it again.",
-                    HttpStatus.CONFLICT);
-        }
         CreateInvoiceResultDto result = sendInvoiceToOwner(invoice, overridePhone);
         if (!result.isWhatsappSent()) {
             String msg = result.getWhatsappError();
@@ -362,7 +358,7 @@ public class TreatmentInvoiceService {
             managed = generateAndAttachPdf(managed);
         }
         String phone = findOwnerPhone(managed, overridePhone);
-        if (phone == null) {
+        if (phone == null || phone.equals(KeyConstant.PLACEHOLDER_PHONE)) {
             throw new CustomException("Owner phone is required to send the invoice on WhatsApp", HttpStatus.BAD_REQUEST);
         }
 
@@ -398,8 +394,6 @@ public class TreatmentInvoiceService {
                         managed.getOwner(),
                         petEntity);
                 whatsappSent = true;
-                managed.setWhatsappSentAt(LocalDateTime.now());
-                managed = invoiceRepository.save(managed);
             } catch (Exception e) {
                 whatsappError = e.getMessage() != null && !e.getMessage().isBlank()
                         ? e.getMessage()
