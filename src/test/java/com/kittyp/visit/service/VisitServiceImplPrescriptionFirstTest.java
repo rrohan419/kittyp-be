@@ -13,7 +13,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.LocalDateTime;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -23,6 +25,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.ArgumentCaptor;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 
@@ -92,8 +95,8 @@ class VisitServiceImplPrescriptionFirstTest {
     private com.kittyp.email.service.ZeptoMailService zeptoMailService;
     @Mock
     private com.kittyp.notification.repository.NotificationLogRepository notificationLogRepository;
-    @Mock
-    private com.fasterxml.jackson.databind.ObjectMapper objectMapper;
+    @Spy
+    private com.fasterxml.jackson.databind.ObjectMapper objectMapper = new com.fasterxml.jackson.databind.ObjectMapper();
     @Mock
     private com.kittyp.user.repository.PetWeightLogRepository petWeightLogRepository;
 
@@ -145,10 +148,6 @@ class VisitServiceImplPrescriptionFirstTest {
         });
         when(visitDao.findByUuid(anyString())).thenAnswer(inv -> Optional.ofNullable(saved.get()));
         when(doctorReviewRepository.findByVisit_Uuid(anyString())).thenReturn(Optional.empty());
-        try {
-            when(objectMapper.writeValueAsString(any())).thenReturn("{\"weightKg\":4.5}");
-        } catch (Exception ignored) {
-        }
     }
 
     private PrescriptionFirstRequest request(boolean confirm) {
@@ -258,6 +257,98 @@ class VisitServiceImplPrescriptionFirstTest {
         assertEquals(HttpStatus.BAD_REQUEST, error.getHttpStatus());
         assertNull(pet.getWeight());
         verify(petWeightLogRepository, never()).save(any(PetWeightLog.class));
+    }
+
+    @Test
+    void temperatureVitalsRoundTripWithEitherUnitOrNoUnit() {
+        Visit visit = chartVisit(VisitStatus.IN_PROGRESS);
+        for (Map<String, Object> vitals : List.of(
+                Map.<String, Object>of("temperatureC", 38.5, "temperatureUnit", "C", "other", "kept"),
+                Map.<String, Object>of("temperatureC", 38.5, "temperatureUnit", "F"),
+                Map.<String, Object>of("temperatureC", 38.5),
+                Map.<String, Object>of("temperatureUnit", "F"))) {
+            VisitModel model = visitService.saveChart(visit.getUuid(), chartWithVitals(vitals), "doc@example.com");
+            assertEquals(vitals, model.chart().vitals());
+        }
+    }
+
+    @Test
+    void legacyVitalsRemainReadableWhenChartHasNoVitalsUpdate() {
+        Visit visit = chartVisit(VisitStatus.IN_PROGRESS);
+        visit.setVitalsJson("{\"temperatureC\":38.5,\"other\":\"kept\"}");
+
+        VisitModel model = visitService.saveChart(visit.getUuid(), chartWithVitals(null), "doc@example.com");
+
+        assertEquals(Map.of("temperatureC", 38.5, "other", "kept"), model.chart().vitals());
+    }
+
+    @Test
+    void legacyNullTemperatureCanBeReadAndResubmitted() {
+        Visit visit = chartVisit(VisitStatus.IN_PROGRESS);
+        visit.setVitalsJson("{\"temperatureC\":null,\"other\":\"kept\"}");
+        Map<String, Object> legacyVitals = new HashMap<>();
+        legacyVitals.put("temperatureC", null);
+        legacyVitals.put("other", "kept");
+
+        VisitModel read = visitService.saveChart(visit.getUuid(), chartWithVitals(null), "doc@example.com");
+        assertEquals(legacyVitals, read.chart().vitals());
+
+        VisitModel saved = visitService.saveChart(visit.getUuid(), chartWithVitals(read.chart().vitals()),
+                "doc@example.com");
+        assertEquals(legacyVitals, saved.chart().vitals());
+    }
+
+    @Test
+    void invalidExplicitTemperatureAndUnitAreRejectedBeforeMutatingChart() {
+        Visit visit = chartVisit(VisitStatus.WAITLIST);
+        Map<String, Object> nullUnit = new HashMap<>();
+        nullUnit.put("temperatureUnit", null);
+        List<Map<String, Object>> invalidVitals = List.of(
+                Map.of("temperatureC", "38.5"),
+                Map.of("temperatureC", true),
+                Map.of("temperatureC", Double.NaN),
+                Map.of("temperatureC", Double.POSITIVE_INFINITY),
+                Map.of("temperatureC", Double.NEGATIVE_INFINITY),
+                nullUnit,
+                Map.of("temperatureUnit", ""),
+                Map.of("temperatureUnit", "c"),
+                Map.of("temperatureUnit", "K"),
+                Map.of("temperatureUnit", 1));
+
+        for (Map<String, Object> vitals : invalidVitals) {
+            CustomException error = assertThrows(CustomException.class,
+                    () -> visitService.saveChart(visit.getUuid(), chartWithVitals(vitals), "doc@example.com"));
+            assertEquals(HttpStatus.BAD_REQUEST, error.getHttpStatus());
+            assertEquals(VisitStatus.WAITLIST, visit.getStatus());
+            assertNull(visit.getPlan());
+            assertNull(visit.getVitalsJson());
+        }
+        verify(visitDao, never()).save(any(Visit.class));
+        verify(petWeightLogRepository, never()).save(any(PetWeightLog.class));
+    }
+
+    @Test
+    void prescriptionFirstRejectsInvalidTemperatureBeforeCreatingVisit() {
+        chart = chartWithVitals(Map.of("temperatureC", 38.5, "temperatureUnit", "K"));
+
+        CustomException error = assertThrows(CustomException.class,
+                () -> visitService.createPrescriptionFirst(request(false), "doc@example.com"));
+
+        assertEquals(HttpStatus.BAD_REQUEST, error.getHttpStatus());
+        verify(visitDao, never()).save(any(Visit.class));
+    }
+
+    private Visit chartVisit(VisitStatus status) {
+        Visit visit = Visit.builder().uuid("chart-visit").clinic(clinic).pet(pet)
+                .doctor(doctorProfileDao.findByUserId(8L))
+                .source(VisitSource.SCHEDULED).channel(BookingMode.IN_PERSON)
+                .status(status).urgency(VisitUrgency.ROUTINE).build();
+        saved.set(visit);
+        return visit;
+    }
+
+    private VisitChartRequest chartWithVitals(Map<String, Object> vitals) {
+        return new VisitChartRequest("exam", "assessment", "medicine plan", null, vitals, null);
     }
 
     @Test

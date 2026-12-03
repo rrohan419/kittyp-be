@@ -196,6 +196,7 @@ public class VisitServiceImpl implements VisitService {
         if (request.chart() == null || request.chart().plan() == null || request.chart().plan().isBlank()) {
             throw new CustomException("Add a prescription before saving", HttpStatus.BAD_REQUEST);
         }
+        validateTemperatureVitals(request.chart().vitals());
         Clinic clinic = access(request.clinicUuid(), email);
         requireOperational(clinic, email);
         DoctorProfile doctor = requireDoctorProfile(email);
@@ -915,6 +916,7 @@ public class VisitServiceImpl implements VisitService {
                     "Prescription can no longer be edited. More than one hour has passed since the visit was finished.",
                     HttpStatus.BAD_REQUEST);
         }
+        validateTemperatureVitals(request.vitals());
         if (STARTABLE.contains(visit.getStatus())) {
             applyStatusTransition(visit, VisitStatus.IN_PROGRESS);
         }
@@ -939,6 +941,25 @@ public class VisitServiceImpl implements VisitService {
         Visit saved = visitDao.save(visit);
         syncPetWeightFromVitals(saved, request.vitals());
         return toModel(saved, true);
+    }
+
+    private void validateTemperatureVitals(Map<String, Object> vitals) {
+        if (vitals == null) {
+            return;
+        }
+        Object temperature = vitals.get("temperatureC");
+        // Legacy charts may explicitly store null for an unrecorded temperature.
+        if (temperature != null) {
+            if (!(temperature instanceof Number) || !Double.isFinite(((Number) temperature).doubleValue())) {
+                throw new CustomException("Temperature must be a finite number in Celsius", HttpStatus.BAD_REQUEST);
+            }
+        }
+        if (vitals.containsKey("temperatureUnit")) {
+            Object unit = vitals.get("temperatureUnit");
+            if (!"C".equals(unit) && !"F".equals(unit)) {
+                throw new CustomException("Temperature unit must be C or F", HttpStatus.BAD_REQUEST);
+            }
+        }
     }
 
     private void syncPetWeightFromVitals(Visit visit, Map<String, Object> vitals) {

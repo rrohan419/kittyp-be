@@ -107,7 +107,8 @@ public class Visit extends BaseEntity {
     @Column(name = "next_visit_notes", columnDefinition = "TEXT")
     private String nextVisitNotes;
 
-    /** JSON object e.g. {"weightKg":4.2,"temperatureC":38.5} */
+    /** JSON object e.g. {"weightKg":4.2,"temperatureC":38.5,"temperatureUnit":"F"}.
+     *  Temperature is stored in Celsius; temperatureUnit records the entered unit and may be absent on older visits. */
     @Column(name = "vitals_json", columnDefinition = "TEXT")
     private String vitalsJson;
 
