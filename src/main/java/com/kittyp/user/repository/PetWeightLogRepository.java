@@ -12,4 +12,6 @@ public interface PetWeightLogRepository extends JpaRepository<PetWeightLog, Long
     List<PetWeightLog> findByPet_UuidOrderByRecordedAtDesc(String petUuid);
 
     Optional<PetWeightLog> findFirstByPet_UuidOrderByRecordedAtDesc(String petUuid);
+
+    Optional<PetWeightLog> findByVisitUuid(String visitUuid);
 }

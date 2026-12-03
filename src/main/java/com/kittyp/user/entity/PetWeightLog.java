@@ -35,6 +35,9 @@ public class PetWeightLog extends BaseEntity {
     @Column(nullable = false)
     private LocalDateTime recordedAt;
 
+    @Column(name = "visit_uuid", length = 64, unique = true)
+    private String visitUuid;
+
     @Column(columnDefinition = "TEXT")
     private String note;
 }

@@ -42,5 +42,9 @@ public class ClinicStaff extends BaseEntity {
     @Builder.Default
     private boolean canEditInventory = false;
 
+    @Column(name = "can_use_messaging", nullable = false, columnDefinition = "boolean not null default false")
+    @Builder.Default
+    private boolean canUseMessaging = false;
+
     private LocalDateTime joinedAt;
 }

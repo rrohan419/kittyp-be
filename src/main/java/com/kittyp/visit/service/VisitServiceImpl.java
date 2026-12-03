@@ -66,7 +66,6 @@ import com.kittyp.notification.entity.NotificationLog;
 import com.kittyp.notification.enums.NotificationType;
 import com.kittyp.notification.repository.NotificationLogRepository;
 import com.kittyp.notification.service.OutboundMessageService;
-import com.kittyp.notification.service.WhatsAppSenderCredentials;
 import com.kittyp.user.dao.UserDao;
 import com.kittyp.user.entity.Pet;
 import com.kittyp.user.entity.PetWeightLog;
@@ -197,6 +196,7 @@ public class VisitServiceImpl implements VisitService {
         if (request.chart() == null || request.chart().plan() == null || request.chart().plan().isBlank()) {
             throw new CustomException("Add a prescription before saving", HttpStatus.BAD_REQUEST);
         }
+        validateTemperatureVitals(request.chart().vitals());
         Clinic clinic = access(request.clinicUuid(), email);
         requireOperational(clinic, email);
         DoctorProfile doctor = requireDoctorProfile(email);
@@ -237,7 +237,7 @@ public class VisitServiceImpl implements VisitService {
                 String token = clinicPetParentSignupInviteService.createInvite(ownerEmail);
                 String url = frontendBaseUrl.replaceAll("/$", "") + "/signup?role=USER&inviteToken=" + token;
                 zeptoMailService.sendClinicPetParentInviteEmail(ownerEmail, owner.getFirstName(),
-                        pet.getName(), clinic.getName(), url);
+                        pet.getName(), clinic.getName(), url, clinic.getId());
             } catch (Exception e) {
                 log.warn("Failed to send parent invite email: {}", e.getMessage());
             }
@@ -622,11 +622,14 @@ public class VisitServiceImpl implements VisitService {
                 log.warn("Failed to push booking notification: {}", e.getMessage());
             }
             try {
-                WhatsAppSenderCredentials sender = resolveBookingWhatsAppSender(booking);
                 String phone = doctor.getPhoneNumber() != null ? doctor.getPhoneNumber() : doctorUser.getPhoneNumber();
-                if (sender != null && sender.isConfigured() && phone != null && !phone.isBlank()) {
-                    outboundMessageService.trySendAppointmentNotice(
-                            sender, phone, List.of(petName, clinicName, when), doctorUser, pet);
+                if (phone != null && !phone.isBlank()) {
+                    boolean sent = outboundMessageService.trySendAppointmentNotice(
+                            phone, List.of(petName, clinicName, when), doctorUser, pet);
+                    if (!sent) {
+                        log.warn("WhatsApp booking notification was skipped because sending is unavailable "
+                                + "or the appointment template is not configured");
+                    }
                 }
             } catch (Exception e) {
                 log.warn("Failed to WhatsApp booking notification: {}", e.getMessage());
@@ -643,22 +646,6 @@ public class VisitServiceImpl implements VisitService {
         } else {
             notify.run();
         }
-    }
-
-    private WhatsAppSenderCredentials resolveBookingWhatsAppSender(Booking booking) {
-        Clinic clinic = booking.getClinic();
-        if (clinic != null) {
-            WhatsAppSenderCredentials clinicSender = WhatsAppSenderCredentials.of(
-                    clinic.getWhatsappToken(), clinic.getWhatsappPhoneNumberId());
-            if (clinicSender.isConfigured()) {
-                return clinicSender;
-            }
-        }
-        DoctorProfile doctor = booking.getDoctor();
-        if (doctor != null) {
-            return WhatsAppSenderCredentials.of(doctor.getWhatsappToken(), doctor.getWhatsappPhoneNumberId());
-        }
-        return WhatsAppSenderCredentials.of(null, null);
     }
 
     @Override
@@ -929,6 +916,7 @@ public class VisitServiceImpl implements VisitService {
                     "Chart can no longer be edited after treatment is finished.",
                     HttpStatus.BAD_REQUEST);
         }
+        validateTemperatureVitals(request.vitals());
         if (STARTABLE.contains(visit.getStatus())) {
             applyStatusTransition(visit, VisitStatus.IN_PROGRESS);
         }
@@ -951,33 +939,57 @@ public class VisitServiceImpl implements VisitService {
             visit.setVitalsJson(writeJson(request.vitals()));
         }
         Visit saved = visitDao.save(visit);
-        syncPetWeightFromVitals(saved.getPet(), request.vitals());
+        syncPetWeightFromVitals(saved, request.vitals());
         return toModel(saved, true);
     }
 
-    /** Keep pet profile weight + parent weight trend in sync with chart vitals (all chart flows). */
-    private void syncPetWeightFromVitals(Pet pet, Map<String, Object> vitals) {
-        if (pet == null || vitals == null || vitals.get("weightKg") == null) {
+    private void validateTemperatureVitals(Map<String, Object> vitals) {
+        if (vitals == null) {
             return;
         }
-        pet.setWeight(vitals.get("weightKg").toString());
-        petsRepository.save(pet);
+        Object temperature = vitals.get("temperatureC");
+        // Legacy charts may explicitly store null for an unrecorded temperature.
+        if (temperature != null) {
+            if (!(temperature instanceof Number) || !Double.isFinite(((Number) temperature).doubleValue())) {
+                throw new CustomException("Temperature must be a finite number in Celsius", HttpStatus.BAD_REQUEST);
+            }
+        }
+        if (vitals.containsKey("temperatureUnit")) {
+            Object unit = vitals.get("temperatureUnit");
+            if (!"C".equals(unit) && !"F".equals(unit)) {
+                throw new CustomException("Temperature unit must be C or F", HttpStatus.BAD_REQUEST);
+            }
+        }
+    }
+
+    private void syncPetWeightFromVitals(Visit visit, Map<String, Object> vitals) {
+        if (vitals == null || vitals.get("weightKg") == null) {
+            return;
+        }
+        double weightKg;
         try {
-            double weightKg = Double.parseDouble(vitals.get("weightKg").toString());
-            boolean changed = petWeightLogRepository
-                    .findFirstByPet_UuidOrderByRecordedAtDesc(pet.getUuid())
-                    .map(latest -> latest.getWeight() == null || Double.compare(latest.getWeight(), weightKg) != 0)
-                    .orElse(true);
-            if (weightKg > 0 && changed) {
-                petWeightLogRepository.save(PetWeightLog.builder()
+            weightKg = Double.parseDouble(vitals.get("weightKg").toString());
+        } catch (NumberFormatException e) {
+            throw new CustomException("Weight must be a positive number in kg", HttpStatus.BAD_REQUEST);
+        }
+        if (!Double.isFinite(weightKg) || weightKg <= 0) {
+            throw new CustomException("Weight must be a positive number in kg", HttpStatus.BAD_REQUEST);
+        }
+
+        Pet pet = visit.getPet();
+        Optional<PetWeightLog> latest = petWeightLogRepository.findFirstByPet_UuidOrderByRecordedAtDesc(pet.getUuid());
+        PetWeightLog weightLog = petWeightLogRepository.findByVisitUuid(visit.getUuid())
+                .orElseGet(() -> PetWeightLog.builder()
                         .pet(pet)
-                        .weight(weightKg)
+                        .visitUuid(visit.getUuid())
                         .recordedAt(LocalDateTime.now())
                         .note("Recorded during visit")
                         .build());
-            }
-        } catch (NumberFormatException ignored) {
-            // Non-numeric weight stays in vitals only.
+        weightLog.setWeight(weightKg);
+        petWeightLogRepository.save(weightLog);
+        if (latest.isEmpty() || !weightLog.getRecordedAt().isBefore(latest.get().getRecordedAt())) {
+            pet.setWeight(Double.toString(weightKg));
+            petsRepository.save(pet);
         }
     }
 

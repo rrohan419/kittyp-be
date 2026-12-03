@@ -57,11 +57,20 @@ public class ClinicPetOwner extends BaseEntity implements HasPublicId {
 	@Column(nullable = false)
 	private String email;
 
+	@Column
+    private String phoneCountryCode;
+
 	@Column(length = 20)
 	private String phone;
 
 	@Column(name = "alternate_phone", length = 20)
 	private String alternatePhone;
+
+    @Column
+    private String whatsappCountryCode;
+
+    @Column
+    private String whatsappNumber;
 
 	@Column(length = 500)
 	private String address;

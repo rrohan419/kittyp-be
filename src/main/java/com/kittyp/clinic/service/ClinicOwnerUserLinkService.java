@@ -160,15 +160,11 @@ public class ClinicOwnerUserLinkService {
 	}
 
 	/**
-	 * Copy the parent's verified phone onto every linked clinic CRM owner row.
+	 * Copy the parent's verified phone numbers onto every linked clinic CRM owner row.
 	 * Called after signup / profile phone change / visit history load.
 	 */
 	private void syncAllLinkedOwnerPhones(User user) {
 		if (user == null || user.getId() == null) {
-			return;
-		}
-		String userPhone = normalizePhoneDigits(user.getPhoneNumber());
-		if (userPhone == null || !userPhone.matches("\\d{10}")) {
 			return;
 		}
 		for (ClinicPetOwner owner : clinicPetOwnerRepository.findByLinkedUser_IdAndIsActiveTrue(user.getId())) {
@@ -185,17 +181,25 @@ public class ClinicOwnerUserLinkService {
 			return owner;
 		}
 		String userPhone = normalizePhoneDigits(user.getPhoneNumber());
-		if (userPhone == null || !userPhone.matches("\\d{10}")) {
-			return owner;
+		String whatsapp = normalizePhoneDigits(user.getWhatsappNumber());
+		boolean phoneValid = userPhone != null && userPhone.matches("\\d{10}");
+		boolean whatsappValid = whatsapp != null && whatsapp.matches("\\d{10}");
+		boolean changed = false;
+		if (phoneValid && (!userPhone.equals(normalizePhoneDigits(owner.getPhone()))
+				|| !java.util.Objects.equals(user.getPhoneCountryCode(), owner.getPhoneCountryCode()))) {
+			owner.setPhone(userPhone);
+			owner.setPhoneCountryCode(user.getPhoneCountryCode());
+			changed = true;
 		}
-		String current = normalizePhoneDigits(owner.getPhone());
-		if (userPhone.equals(current)) {
-			return owner;
+		if (whatsappValid && (!whatsapp.equals(normalizePhoneDigits(owner.getWhatsappNumber()))
+				|| !java.util.Objects.equals(user.getWhatsappCountryCode(), owner.getWhatsappCountryCode()))) {
+			owner.setWhatsappNumber(whatsapp);
+			owner.setWhatsappCountryCode(user.getWhatsappCountryCode());
+			changed = true;
 		}
-		owner.setPhone(userPhone);
+		if (!changed) return owner;
 		owner = clinicPetOwnerRepository.save(owner);
-		log.info("Synced clinic owner {} phone from linked user {} (was {})", owner.getUuid(), user.getUuid(),
-				current == null ? "blank" : current);
+		log.info("Synced clinic owner {} contact numbers from linked user {}", owner.getUuid(), user.getUuid());
 		return owner;
 	}
 

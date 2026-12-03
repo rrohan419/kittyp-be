@@ -148,4 +148,5 @@ public class ConsultationInvoice extends BaseEntity {
 
     @Column(name = "issued_at")
     private LocalDateTime issuedAt;
+
 }
