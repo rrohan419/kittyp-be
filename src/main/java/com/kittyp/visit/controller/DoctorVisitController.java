@@ -8,6 +8,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -15,6 +16,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.http.MediaType;
 
 import com.kittyp.common.constants.ApiUrl;
 import com.kittyp.common.constants.KeyConstant;
@@ -26,7 +29,9 @@ import com.kittyp.visit.dto.VisitDtos.AttendedPatientModel;
 import com.kittyp.visit.dto.VisitDtos.PrescriptionFirstRequest;
 import com.kittyp.visit.dto.VisitDtos.VisitChartRequest;
 import com.kittyp.visit.dto.VisitDtos.VisitModel;
+import com.kittyp.visit.dto.VisitDtos.VisitPrescriptionPhotoModel;
 import com.kittyp.visit.service.VisitService;
+import com.kittyp.visit.service.VisitPrescriptionPhotoService;
 
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -37,6 +42,7 @@ import lombok.RequiredArgsConstructor;
 public class DoctorVisitController {
 
     private final VisitService visitService;
+    private final VisitPrescriptionPhotoService prescriptionPhotoService;
     private final ApiResponse<?> responseBuilder;
 
     @GetMapping(ApiUrl.DOCTOR_VISITS_MINE)
@@ -92,6 +98,32 @@ public class DoctorVisitController {
     @PreAuthorize(KeyConstant.IS_ROLE_DOCTOR)
     public ResponseEntity<SuccessResponse<VisitModel>> returnToReception(@PathVariable String visitUuid) {
         return success(visitService.returnToReception(visitUuid, email()));
+    }
+
+    @PostMapping(value = "/doctor/visits/{visitUuid}/prescription-photos",
+            consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize(KeyConstant.IS_ROLE_DOCTOR)
+    public ResponseEntity<SuccessResponse<List<VisitPrescriptionPhotoModel>>> uploadPrescriptionPhotos(
+            @PathVariable String visitUuid,
+            @RequestParam("files") List<MultipartFile> files) {
+        return success(prescriptionPhotoService.upload(visitUuid, files, email()));
+    }
+
+    @GetMapping("/doctor/visits/{visitUuid}/prescription-photos")
+    @PreAuthorize(KeyConstant.IS_ROLE_DOCTOR)
+    public ResponseEntity<SuccessResponse<List<VisitPrescriptionPhotoModel>>> prescriptionPhotos(
+            @PathVariable String visitUuid) {
+        VisitModel visit = visitService.getDoctorVisit(visitUuid, email());
+        return success(visit.prescriptionPhotos());
+    }
+
+    @DeleteMapping("/doctor/visits/{visitUuid}/prescription-photos/{attachmentUuid}")
+    @PreAuthorize(KeyConstant.IS_ROLE_DOCTOR)
+    public ResponseEntity<SuccessResponse<String>> deletePrescriptionPhoto(
+            @PathVariable String visitUuid,
+            @PathVariable String attachmentUuid) {
+        prescriptionPhotoService.delete(visitUuid, attachmentUuid, email());
+        return success("Prescription photo deleted");
     }
 
     private String email() {

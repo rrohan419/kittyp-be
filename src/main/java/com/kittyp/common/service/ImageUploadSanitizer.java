@@ -2,6 +2,7 @@ package com.kittyp.common.service;
 
 import java.awt.Color;
 import java.awt.Graphics2D;
+import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -34,6 +35,8 @@ public class ImageUploadSanitizer {
 
 	private static final int MAX_SIDE = 4096;
 	private static final long MAX_PIXELS = 20_000_000L;
+	private static final int PRESCRIPTION_MAX_SIDE = 2800;
+	private static final long PRESCRIPTION_TARGET_BYTES = 700 * 1024L;
 	private static final byte[] JPEG_MAGIC = { (byte) 0xFF, (byte) 0xD8, (byte) 0xFF };
 	private static final byte[] PNG_MAGIC = { (byte) 0x89, 0x50, 0x4E, 0x47 };
 	private static final byte[] GIF87 = "GIF87a".getBytes(StandardCharsets.US_ASCII);
@@ -46,6 +49,7 @@ public class ImageUploadSanitizer {
 		if (data == null || data.length == 0) {
 			throw new CustomException(UNSAFE_FILE, HttpStatus.BAD_REQUEST);
 		}
+
 		String safeName = fileName == null || fileName.isBlank() ? "upload.bin" : fileName;
 		String type = detectType(data, contentType, safeName);
 
@@ -85,6 +89,57 @@ public class ImageUploadSanitizer {
 			return new FileUploadRequest(withExtension(safeName, ext), recoded, outType);
 		} catch (IOException e) {
 			throw new CustomException(UNSAFE_IMAGE, HttpStatus.BAD_REQUEST, e);
+		}
+	}
+
+	public PrescriptionImage compressPrescription(String fileName, byte[] data, String contentType) {
+		FileUploadRequest sanitized = sanitize(fileName, data, contentType);
+		if (sanitized.getContentType().startsWith("application/")) {
+			throw new CustomException("Prescription photos must be images", HttpStatus.BAD_REQUEST);
+		}
+
+		BufferedImage source;
+		try {
+			source = ImageIO.read(new ByteArrayInputStream(sanitized.getData()));
+		} catch (IOException e) {
+			throw new CustomException(UNSAFE_IMAGE, HttpStatus.BAD_REQUEST, e);
+		}
+		if (source == null) {
+			throw new CustomException(UNSAFE_IMAGE, HttpStatus.BAD_REQUEST);
+		}
+
+		double scale = Math.min(1.0, (double) PRESCRIPTION_MAX_SIDE / Math.max(source.getWidth(), source.getHeight()));
+		try {
+			byte[] output = null;
+			int width = source.getWidth();
+			int height = source.getHeight();
+			while (true) {
+				width = Math.max(1, (int) Math.round(source.getWidth() * scale));
+				height = Math.max(1, (int) Math.round(source.getHeight() * scale));
+				BufferedImage resized = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+				Graphics2D graphics = resized.createGraphics();
+				graphics.setColor(Color.WHITE);
+				graphics.fillRect(0, 0, width, height);
+				graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+				graphics.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+				graphics.drawImage(source, 0, 0, width, height, null);
+				graphics.dispose();
+
+				for (float quality : new float[] { 0.86f, 0.78f, 0.7f, 0.62f }) {
+					output = writeJpeg(resized, quality);
+					if (output.length <= PRESCRIPTION_TARGET_BYTES) {
+						return new PrescriptionImage(withExtension(fileName, ".jpg"), output, width, height);
+					}
+				}
+				if (Math.max(width, height) <= 900) {
+					throw new CustomException(
+							"Prescription photo is too detailed to compress safely. Take a closer, clearer photo.",
+							HttpStatus.BAD_REQUEST);
+				}
+				scale *= 0.8;
+			}
+		} catch (IOException e) {
+			throw new CustomException("Failed to compress prescription photo", HttpStatus.BAD_REQUEST, e);
 		}
 	}
 
@@ -195,6 +250,10 @@ public class ImageUploadSanitizer {
 	}
 
 	private static byte[] writeJpeg(BufferedImage source) throws IOException {
+		return writeJpeg(source, 0.9f);
+	}
+
+	private static byte[] writeJpeg(BufferedImage source, float quality) throws IOException {
 		BufferedImage rgb = source;
 		if (source.getType() != BufferedImage.TYPE_INT_RGB) {
 			rgb = new BufferedImage(source.getWidth(), source.getHeight(), BufferedImage.TYPE_INT_RGB);
@@ -215,7 +274,7 @@ public class ImageUploadSanitizer {
 			ImageWriteParam param = writer.getDefaultWriteParam();
 			if (param.canWriteCompressed()) {
 				param.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);
-				param.setCompressionQuality(0.9f);
+				param.setCompressionQuality(quality);
 			}
 			writer.write(null, new IIOImage(rgb, null, null), param);
 		} finally {
@@ -243,5 +302,8 @@ public class ImageUploadSanitizer {
 			base = "photo";
 		}
 		return base + ext;
+	}
+
+	public record PrescriptionImage(String fileName, byte[] data, int width, int height) {
 	}
 }

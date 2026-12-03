@@ -123,7 +123,19 @@ public final class VisitDtos {
             String reasonForVisit,
             VisitUrgency urgency,
             boolean confirmNewConsultation,
+            boolean prescriptionPhotoPending,
             @NotNull @Valid VisitChartRequest chart) {
+        public PrescriptionFirstRequest(
+                String clinicUuid,
+                String petUuid,
+                WalkInOwnerRequest owner,
+                WalkInPetRequest newPet,
+                String reasonForVisit,
+                VisitUrgency urgency,
+                boolean confirmNewConsultation,
+                VisitChartRequest chart) {
+            this(clinicUuid, petUuid, owner, newPet, reasonForVisit, urgency, confirmNewConsultation, false, chart);
+        }
     }
 
     public record VisitChartRequest(
@@ -142,6 +154,18 @@ public final class VisitDtos {
             String nextVisitNotes,
             Map<String, Object> vitals,
             String internalNotes) {
+    }
+
+    public record VisitPrescriptionPhotoModel(
+            String uuid,
+            int pageNumber,
+            String originalFileName,
+            String contentType,
+            long storedSizeBytes,
+            Integer width,
+            Integer height,
+            String url,
+            LocalDateTime createdAt) {
     }
 
     public record VisitModel(
@@ -172,7 +196,8 @@ public final class VisitDtos {
             String invoiceUuid,
             String healthEventUuid,
             Integer parentRating,
-            String bookingUuid) {
+            String bookingUuid,
+            java.util.List<VisitPrescriptionPhotoModel> prescriptionPhotos) {
         public VisitModel(
                 String uuid,
                 String clinicUuid,
@@ -201,7 +226,7 @@ public final class VisitDtos {
             this(uuid, clinicUuid, clinicName, petUuid, petName, null, ownerName, ownerEmail, ownerPhone, doctorUuid,
                     doctorName, doctorSpecialization, doctorExperienceYears, source, channel, status, urgency,
                     reasonForVisit, checkedInAt, startedAt, completedAt, null, createdAt, chart, invoiceUuid,
-                    healthEventUuid, null, null);
+                    healthEventUuid, null, null, java.util.List.of());
         }
     }
 

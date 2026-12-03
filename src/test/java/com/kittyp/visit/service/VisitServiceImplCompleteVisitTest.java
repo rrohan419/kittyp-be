@@ -50,6 +50,9 @@ class VisitServiceImplCompleteVisitTest {
 	@Mock
 	private DoctorReviewRepository doctorReviewRepository;
 
+	@Mock
+	private VisitPrescriptionPhotoService prescriptionPhotoService;
+
 	@InjectMocks
 	private VisitServiceImpl visitService;
 
