@@ -144,10 +144,12 @@ Both endpoints accept `{ "canUseMessaging": true }`. Existing staff and doctor m
 The doctor-specific `/doctor/messaging` routes intentionally reject access; an affiliated doctor uses the
 clinic messaging route after the owner grants access.
 
-Dashboard messages are isolated from the legacy transactional email allowance. Existing clinic emails
-continue to use their original 2,000-message monthly tracking, while dashboard email crediting uses the
-messaging wallet. `/clinic/{clinicUuid}/messaging/communications` combines both histories for the
-authorized clinic dashboard.
+All clinic-scoped email uses the messaging wallet lifecycle. Email consumes the same 2,000-message
+monthly included allowance first and then paid email credits. Transactional sends and dashboard sends
+are stored once in `practice_messages`; older `clinic_email_activity` rows remain read-only history and
+continue to count toward the current month's allowance during migration. The sender does not create a
+second legacy activity row. `/clinic/{clinicUuid}/messaging/communications` combines the unified history
+with those older records for the authorized clinic dashboard.
 
 Before production deployment, apply:
 

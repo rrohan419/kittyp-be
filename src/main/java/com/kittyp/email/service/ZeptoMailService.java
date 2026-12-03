@@ -72,6 +72,19 @@ public interface ZeptoMailService {
 			String clinicName, String clinicPhone, String clinicAddress, String doctorName, String reminderName,
 			String reminderTitle, String reminderMessage, String reminderDate, String reminderTime, Long clinicId);
 
+	/**
+	 * Variant for a caller that already owns a PracticeMessage reservation/history row.
+	 * Prevents a second reservation and history entry for the same provider send.
+	 */
+	default boolean sendPetReminderEmail(boolean vaccine, String recipientEmail, String customerName, String petName,
+			String clinicName, String clinicPhone, String clinicAddress, String doctorName, String reminderName,
+			String reminderTitle, String reminderMessage, String reminderDate, String reminderTime, Long clinicId,
+			boolean messagingLifecycleManaged) {
+		return sendPetReminderEmail(vaccine, recipientEmail, customerName, petName, clinicName, clinicPhone,
+				clinicAddress, doctorName, reminderName, reminderTitle, reminderMessage, reminderDate, reminderTime,
+				clinicId);
+	}
+
 	void sendInvoiceEmail(String email, String customerName, String clinicName, String petName,
 			String invoiceNumber, String amount, String invoiceUrl, byte[] pdfBytes, String filename, Long clinicId);
 }

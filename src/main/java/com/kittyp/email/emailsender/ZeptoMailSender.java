@@ -23,7 +23,8 @@ import com.kittyp.email.dto.ZeptoMailDto;
 import com.kittyp.email.dto.Recipient;
 import com.kittyp.email.dto.ZohoMailRequest;
 import com.kittyp.email.model.ZeptoMailResponseModel;
-import com.kittyp.email.service.ClinicEmailUsageService;
+import com.kittyp.notification.entity.PracticeMessage;
+import com.kittyp.notification.service.MessagingLifecycleService;
 
 import lombok.RequiredArgsConstructor;
 
@@ -36,7 +37,7 @@ public class ZeptoMailSender implements IEmailSender<ZeptoMailDto, ZeptoMailResp
 
 	private final RestClient restClient;
 	private final Environment env;
-	private final ClinicEmailUsageService clinicEmailUsageService;
+	private final MessagingLifecycleService messagingLifecycleService;
 
 	/**
 	 * @author rrohan419@gmail.com
@@ -75,15 +76,17 @@ public class ZeptoMailSender implements IEmailSender<ZeptoMailDto, ZeptoMailResp
         String sendUrl = zeptoMailDto.getMessage() != null && !zeptoMailDto.getMessage().isBlank()
 				? env.getProperty("zoho.email.send.url", env.getProperty(AppConstant.ZOHO_EMAIL_SEND_URL))
 				: env.getProperty(AppConstant.ZOHO_EMAIL_SEND_URL);
-        ClinicEmailUsageService.Reservation reservation = null;
-        if (usesLegacyEmailAllowance(zeptoMailDto)) {
-            reservation = clinicEmailUsageService.reserve(zeptoMailDto.getClinicAccountId(),
-                    zeptoMailDto.getRecipientEmail(), emailType(zeptoMailDto));
+        PracticeMessage clinicEmailAttempt = null;
+        if (usesUnifiedClinicMessaging(zeptoMailDto)) {
+            var reservation = messagingLifecycleService.beginTransactionalEmail(
+                    zeptoMailDto.getClinicAccountId(), zeptoMailDto.getRecipientEmail(),
+                    zeptoMailDto.getRecipientName(), zeptoMailDto.getSubject(),
+                    zeptoMailDto.getTemplateKey(), emailType(zeptoMailDto));
             if (!reservation.allowed()) {
-                throw new CustomException("This practice has used its "
-                        + ClinicEmailUsageService.MONTHLY_ALLOWANCE + " monthly email credits",
+                throw new CustomException("This practice has no included or paid email credits remaining",
                         HttpStatus.TOO_MANY_REQUESTS);
             }
+            clinicEmailAttempt = reservation.message();
         }
 
         ResponseEntity<ZeptoMailResponseModel> responseEntity;
@@ -96,9 +99,9 @@ public class ZeptoMailSender implements IEmailSender<ZeptoMailDto, ZeptoMailResp
                     .retrieve()
                     .toEntity(ZeptoMailResponseModel.class);
         } catch (RuntimeException sendError) {
-            if (reservation != null) {
+            if (clinicEmailAttempt != null) {
                 try {
-                    clinicEmailUsageService.markFailed(reservation.activityId(), "PROVIDER_REJECTED");
+                    messagingLifecycleService.failTransactionalEmail(clinicEmailAttempt, "PROVIDER_REJECTED");
                 } catch (RuntimeException trackingError) {
                     sendError.addSuppressed(trackingError);
                 }
@@ -106,14 +109,14 @@ public class ZeptoMailSender implements IEmailSender<ZeptoMailDto, ZeptoMailResp
             throw sendError;
         }
         ZeptoMailResponseModel response = responseEntity.getBody();
-        if (reservation != null) {
-            clinicEmailUsageService.markAccepted(reservation.activityId(),
+        if (clinicEmailAttempt != null) {
+            messagingLifecycleService.completeTransactionalEmail(clinicEmailAttempt,
                     response == null ? null : response.getRequestId());
         }
         return response;
 	}
 
-    static boolean usesLegacyEmailAllowance(ZeptoMailDto mail) {
+    static boolean usesUnifiedClinicMessaging(ZeptoMailDto mail) {
         return mail.getClinicAccountId() != null && !mail.isMessagingWalletFunded();
     }
 

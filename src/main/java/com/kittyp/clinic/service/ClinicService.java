@@ -82,7 +82,7 @@ public interface ClinicService {
         /** Organization-clinic owner or an active member explicitly granted messaging access. */
         void requireMessagingAccess(String clinicUuid, String email);
 
-        /** Organization-clinic owner access, required for purchasing messaging credits. */
+        /** Messaging access, required for purchasing credits for an organization clinic. */
         void requireMessagingBillingAccess(String clinicUuid, String email);
 
         List<DoctorModel> doctors(String clinicUuid, String email);

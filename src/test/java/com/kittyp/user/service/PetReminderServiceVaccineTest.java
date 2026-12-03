@@ -139,7 +139,7 @@ class PetReminderServiceVaccineTest {
         when(automation.canDispatch(any(), anyLong(), anyString(), anyString(), anyString(), any()))
                 .thenReturn(true);
         when(mail.sendPetReminderEmail(anyBoolean(), any(), any(), any(), any(), any(), any(),
-                any(), any(), any(), any(), any(), any(), any())).thenReturn(true);
+                any(), any(), any(), any(), any(), any(), any(), anyBoolean())).thenReturn(true);
 
         assertEquals(1, service.processDueReminders());
         verify(userService, never()).sendPushNotification(any(), any(), any());
@@ -168,7 +168,7 @@ class PetReminderServiceVaccineTest {
         when(schedules.findPendingReminders(any(), any())).thenReturn(List.of(schedule));
         when(enrollments.findByPet_IdAndIsActiveTrue(1L)).thenReturn(List.of(enrollment));
         when(mail.sendPetReminderEmail(anyBoolean(), any(), any(), any(), any(), any(), any(),
-                any(), any(), any(), any(), any(), any(), any())).thenReturn(true);
+                any(), any(), any(), any(), any(), any(), any(), anyBoolean())).thenReturn(true);
         when(automation.canDispatch(any(), anyLong(), anyString(), anyString(), anyString(), any()))
                 .thenReturn(true);
 

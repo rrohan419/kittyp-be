@@ -3,8 +3,10 @@ package com.kittyp.email.service;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
+import java.time.LocalDateTime;
+import java.util.Comparator;
 import java.util.List;
-import org.springframework.data.domain.Page;
+import java.util.stream.Stream;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
@@ -19,6 +21,11 @@ import com.kittyp.email.entity.ClinicEmailActivity.Status;
 import com.kittyp.email.model.ClinicEmailUsageModel;
 import com.kittyp.email.model.ClinicEmailUsageModel.EmailActivityModel;
 import com.kittyp.email.repository.ClinicEmailActivityRepository;
+import com.kittyp.notification.entity.PracticeMessage;
+import com.kittyp.notification.enums.MessageChannel;
+import com.kittyp.notification.enums.MessageStatus;
+import com.kittyp.notification.enums.MessageTenantType;
+import com.kittyp.notification.repository.PracticeMessageRepository;
 import lombok.RequiredArgsConstructor;
 
 @Service
@@ -30,6 +37,7 @@ public class ClinicEmailUsageService {
 
     private final ClinicRepository clinics;
     private final ClinicEmailActivityRepository activities;
+    private final PracticeMessageRepository messages;
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Reservation reserve(Long clinicId, String recipientEmail, String emailType) {
@@ -77,18 +85,57 @@ public class ClinicEmailUsageService {
             throw new CustomException("Invalid email activity page", HttpStatus.BAD_REQUEST);
         }
         LocalDate periodStart = currentPeriodStart();
-        long sent = activities.countByClinic_IdAndPeriodStartAndStatus(clinicId, periodStart, Status.ACCEPTED);
-        long reserved = activities.countByClinic_IdAndPeriodStartAndStatus(clinicId, periodStart, Status.RESERVED);
-        Page<ClinicEmailActivity> page = activities.findAllByClinic_IdOrderByCreatedAtDesc(
-                clinicId, PageRequest.of(pageNumber, pageSize, Sort.unsorted()));
-        List<EmailActivityModel> items = page.getContent().stream()
+        LocalDateTime periodDateTime = periodStart.atStartOfDay();
+        List<MessageStatus> sentStatuses = List.of(MessageStatus.SENT, MessageStatus.DELIVERED, MessageStatus.READ);
+        List<MessageStatus> reservedStatuses = List.of(
+                MessageStatus.SCHEDULED, MessageStatus.QUEUED, MessageStatus.PAUSED, MessageStatus.SENDING);
+        long sent = activities.countByClinic_IdAndPeriodStartAndStatus(clinicId, periodStart, Status.ACCEPTED)
+                + messages.countByTenantTypeAndTenantIdAndChannelAndCreatedAtGreaterThanEqualAndStatusIn(
+                        MessageTenantType.CLINIC, clinicId, MessageChannel.EMAIL, periodDateTime, sentStatuses);
+        long reserved = activities.countByClinic_IdAndPeriodStartAndStatus(clinicId, periodStart, Status.RESERVED)
+                + messages.countByTenantTypeAndTenantIdAndChannelAndCreatedAtGreaterThanEqualAndStatusIn(
+                        MessageTenantType.CLINIC, clinicId, MessageChannel.EMAIL, periodDateTime, reservedStatuses);
+
+        int fetchSize = (pageNumber + 1) * pageSize;
+        List<EmailActivityModel> legacyItems = activities.findAllByClinic_IdOrderByCreatedAtDesc(
+                clinicId, PageRequest.of(0, fetchSize, Sort.unsorted())).stream()
                 .map(item -> new EmailActivityModel(item.getId(), item.getRecipientEmail(), item.getEmailType(),
                         item.getStatus(), item.getFailureCode(), item.getCreatedAt()))
                 .toList();
+        List<EmailActivityModel> messagingItems = messages
+                .findByTenantTypeAndTenantIdAndChannelOrderByCreatedAtDesc(
+                        MessageTenantType.CLINIC, clinicId, MessageChannel.EMAIL,
+                        PageRequest.of(0, fetchSize, Sort.unsorted()))
+                .stream()
+                .map(this::emailActivity)
+                .toList();
+        List<EmailActivityModel> merged = Stream.concat(legacyItems.stream(), messagingItems.stream())
+                .sorted(Comparator.comparing(EmailActivityModel::createdAt,
+                        Comparator.nullsLast(Comparator.reverseOrder())))
+                .toList();
+        List<EmailActivityModel> items = merged.stream()
+                .skip((long) pageNumber * pageSize)
+                .limit(pageSize)
+                .toList();
+        long totalElements = activities.countByClinic_Id(clinicId)
+                + messages.countByTenantTypeAndTenantIdAndChannel(
+                        MessageTenantType.CLINIC, clinicId, MessageChannel.EMAIL);
+        int totalPages = totalElements == 0 ? 0 : (int) ((totalElements + pageSize - 1) / pageSize);
         return new ClinicEmailUsageModel(MONTHLY_ALLOWANCE, sent, reserved,
                 Math.max(0, MONTHLY_ALLOWANCE - sent - reserved), periodStart,
-                periodStart.plusMonths(1), items, page.getNumber(), page.getSize(),
-                page.getTotalElements(), page.getTotalPages());
+                periodStart.plusMonths(1), items, pageNumber, pageSize, totalElements, totalPages);
+    }
+
+    private EmailActivityModel emailActivity(PracticeMessage message) {
+        Status status = switch (message.getStatus()) {
+            case SENT, DELIVERED, READ -> Status.ACCEPTED;
+            case SCHEDULED, QUEUED, PAUSED, SENDING -> Status.RESERVED;
+            case FAILED, CANCELLED -> Status.FAILED;
+        };
+        return new EmailActivityModel(
+                message.getId(), message.getRecipient(),
+                message.getSourceUuid() == null ? "Email" : message.getSourceUuid(),
+                status, message.getFailureCode(), message.getCreatedAt());
     }
 
     private ClinicEmailActivity requireReserved(Long activityId) {

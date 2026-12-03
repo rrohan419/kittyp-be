@@ -36,16 +36,32 @@ class KittypWhatsAppMessagingServiceTest {
 
     @Test
     void requiresAnApprovedDocumentTemplateFromTheGlobalAccount() {
-        ApprovedTemplate textTemplate = new ApprovedTemplate(
+        ApprovedTemplate unrelatedTextTemplate = new ApprovedTemplate(
                 "checkup__en", "checkup", "WHATSAPP", "Utility", "Hello {{1}}",
                 List.of("1"), "en");
         when(templateSetup.listApprovedMessagingTemplates("kittyp-token", "kittyp-waba"))
-                .thenReturn(List.of(textTemplate));
+                .thenReturn(List.of(unrelatedTextTemplate));
 
         CustomException exception = assertThrows(CustomException.class,
                 () -> service.requireInvoiceDocumentTemplate("invoice", "en"));
 
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE, exception.getHttpStatus());
         assertTrue(exception.getMessage().contains("No approved DOCUMENT template named 'invoice'"));
+    }
+
+    @Test
+    void explainsWhenTheConfiguredInvoiceTemplateHasATextHeader() {
+        ApprovedTemplate textInvoiceTemplate = new ApprovedTemplate(
+                "invoice__en", "invoice", "WHATSAPP", "Utility", "Invoice {{1}}",
+                List.of("1"), "en", false);
+        when(templateSetup.listApprovedMessagingTemplates("kittyp-token", "kittyp-waba"))
+                .thenReturn(List.of(textInvoiceTemplate));
+
+        CustomException exception = assertThrows(CustomException.class,
+                () -> service.requireInvoiceDocumentTemplate("invoice", "en"));
+
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, exception.getHttpStatus());
+        assertTrue(exception.getMessage().contains("header is TEXT, not DOCUMENT"));
+        assertTrue(exception.getMessage().contains("PDF DOCUMENT header"));
     }
 }

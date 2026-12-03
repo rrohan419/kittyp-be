@@ -10,13 +10,20 @@ import java.util.Map;
 import java.util.UUID;
 import org.json.JSONObject;
 import org.springframework.core.env.Environment;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.kittyp.common.model.PaginationModel;
 import com.kittyp.common.exception.CustomException;
+import com.kittyp.email.repository.ClinicEmailActivityRepository;
+import com.kittyp.email.entity.ClinicEmailActivity;
 import com.kittyp.notification.entity.*;
 import com.kittyp.notification.enums.*;
 import com.kittyp.notification.model.MessagingDtos.*;
@@ -41,6 +48,7 @@ public class MessagingLifecycleService {
     private final ObjectMapper objectMapper;
     private final Environment environment;
     private final RazorpayGateway razorpayGateway;
+    private final ClinicEmailActivityRepository clinicEmailActivities;
 
     @Transactional
     public MessageModel create(MessageTenantType type,Long tenantId,CreateMessageRequest request,String actor) {
@@ -102,7 +110,7 @@ public class MessagingLifecycleService {
         return new CreateMessageRequest(channel,r.effectiveRecipient(channel),r.templateFor(channel),r.effectiveVariables(),
                 email?r.subject():null,email?r.effectiveEmailBody():null,r.effectiveSchedule(),key,r.petName(),List.of(channel),
                 r.templateIds(),r.templateVariables(),email?r.emailContent():null,r.schedule(),email?r.content():null,
-                r.recipientName(),r.recipientEmail(),r.recipientPhone());
+                r.recipientName(),r.recipientEmail(),r.recipientPhone(),r.recipientWhatsapp());
     }
 
     @Transactional(readOnly=true)
@@ -112,6 +120,165 @@ public class MessagingLifecycleService {
                 type,tenantId,List.of(MessageStatus.SCHEDULED,MessageStatus.QUEUED,MessageStatus.PAUSED));
         else found=messages.findTop200ByTenantTypeAndTenantIdOrderByScheduledAtDesc(type,tenantId);
         return found.stream().map(this::model).toList();
+    }
+
+    @Transactional(readOnly=true)
+    public PaginationModel<MessageModel> listPage(MessageTenantType type,Long tenantId,String view,
+            MessageChannel channel,Integer pageNumber,Integer pageSize) {
+        Pageable pageable=messagingPageable(pageNumber,pageSize);
+        List<MessageStatus> upcoming=List.of(MessageStatus.SCHEDULED,MessageStatus.QUEUED,MessageStatus.PAUSED);
+        Page<PracticeMessage> page;
+        if("upcoming".equalsIgnoreCase(view)) {
+            page=channel==null
+                    ? messages.findByTenantTypeAndTenantIdAndStatusInOrderByScheduledAtAsc(
+                            type,tenantId,upcoming,pageable)
+                    : messages.findByTenantTypeAndTenantIdAndChannelAndStatusInOrderByScheduledAtAsc(
+                            type,tenantId,channel,upcoming,pageable);
+        } else if("history".equalsIgnoreCase(view)) {
+            List<MessageStatus> history=List.of(MessageStatus.SENDING,MessageStatus.SENT,MessageStatus.DELIVERED,
+                    MessageStatus.READ,MessageStatus.FAILED,MessageStatus.CANCELLED);
+            page=channel==null
+                    ? messages.findByTenantTypeAndTenantIdAndStatusInOrderByScheduledAtDesc(
+                            type,tenantId,history,pageable)
+                    : messages.findByTenantTypeAndTenantIdAndChannelAndStatusInOrderByScheduledAtDesc(
+                            type,tenantId,channel,history,pageable);
+        } else {
+            page=channel==null
+                    ? messages.findByTenantTypeAndTenantIdOrderByScheduledAtDesc(type,tenantId,pageable)
+                    : messages.findByTenantTypeAndTenantIdAndChannelOrderByScheduledAtDesc(
+                            type,tenantId,channel,pageable);
+        }
+        return zeroBasedPage(page.map(this::model));
+    }
+
+    @Transactional
+    public PracticeMessage beginInvoiceWhatsApp(MessageTenantType type, Long tenantId, String recipient,
+            String recipientName, String petName, String subject, String invoiceUuid, String actor) {
+        if (tenantId == null) {
+            throw new CustomException("Invoice messaging scope is unavailable", HttpStatus.CONFLICT);
+        }
+        validateRecipient(MessageChannel.WHATSAPP, recipient);
+        PracticeMessage message = new PracticeMessage();
+        message.setUuid(UUID.randomUUID().toString());
+        message.setTenantType(type);
+        message.setTenantId(tenantId);
+        message.setChannel(MessageChannel.WHATSAPP);
+        message.setStatus(MessageStatus.SENDING);
+        message.setRecipient(recipient.trim());
+        message.setRecipientName(recipientName);
+        message.setPetName(petName);
+        message.setSubject(subject);
+        message.setTemplateKey("invoice");
+        message.setTemplateVariables("{}");
+        message.setMessageBodySnapshot(StringUtils.hasText(subject)
+                ? subject : "Invoice " + invoiceUuid + " sent on WhatsApp");
+        LocalDateTime now = LocalDateTime.now();
+        message.setScheduledAt(now);
+        message.setIdempotencyKey("INVOICE:" + invoiceUuid + ":" + UUID.randomUUID());
+        message.setAttempts(1);
+        message.setReservedCredits(0);
+        message.setFreeAllowanceReserved(false);
+        message.setSourceType("TREATMENT_INVOICE");
+        message.setSourceUuid(invoiceUuid);
+        message = messages.saveAndFlush(message);
+        reserve(message, Map.of());
+        audit(type, tenantId, message.getUuid(), actor, "INVOICE_SEND_ATTEMPT", "Billing WhatsApp attempt");
+        return message;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public TransactionalEmailReservation beginTransactionalEmail(Long clinicId, String recipient,
+            String recipientName, String subject, String templateKey, String emailType) {
+        if (clinicId == null) {
+            throw new CustomException("Clinic scope is required for transactional email", HttpStatus.CONFLICT);
+        }
+        validateRecipient(MessageChannel.EMAIL, recipient);
+        String type = limit(emailType, 100);
+        PracticeMessage message = new PracticeMessage();
+        message.setUuid(UUID.randomUUID().toString());
+        message.setTenantType(MessageTenantType.CLINIC);
+        message.setTenantId(clinicId);
+        message.setChannel(MessageChannel.EMAIL);
+        message.setStatus(MessageStatus.SENDING);
+        message.setRecipient(recipient.trim());
+        message.setRecipientName(limitNullable(recipientName, 160));
+        message.setSubject(limitNullable(subject, 200));
+        message.setTemplateKey(limitNullable(templateKey, 120));
+        message.setTemplateVariables("{}");
+        message.setMessageBodySnapshot(type);
+        LocalDateTime now = LocalDateTime.now();
+        message.setScheduledAt(now);
+        message.setIdempotencyKey("CLINIC_EMAIL:" + message.getUuid());
+        message.setAttempts(1);
+        message.setReservedCredits(0);
+        message.setFreeAllowanceReserved(false);
+        message.setSourceType("TRANSACTIONAL_EMAIL");
+        message.setSourceUuid(type);
+        message = messages.saveAndFlush(message);
+        try {
+            reserve(message, Map.of());
+            audit(MessageTenantType.CLINIC, clinicId, message.getUuid(), null,
+                    "EMAIL_SEND_ATTEMPT", type);
+            return new TransactionalEmailReservation(true, message);
+        } catch (CustomException e) {
+            if (e.getHttpStatus() != HttpStatus.PAYMENT_REQUIRED) throw e;
+            message.setFailureCode("EMAIL_CREDITS_EXHAUSTED");
+            message.setStatus(MessageStatus.FAILED);
+            messages.save(message);
+            audit(MessageTenantType.CLINIC, clinicId, message.getUuid(), null,
+                    "EMAIL_SEND_BLOCKED", "Included allowance and paid credits are exhausted");
+            return new TransactionalEmailReservation(false, message);
+        }
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void completeTransactionalEmail(PracticeMessage attempt, String providerRequestId) {
+        PracticeMessage current = lockEmailAttempt(attempt);
+        if (current == null || current.getStatus() != MessageStatus.SENDING) return;
+        settle(current);
+        current.setProviderMessageId(providerRequestId);
+        current.setSentAt(LocalDateTime.now());
+        current.setStatus(MessageStatus.SENT);
+        messages.save(current);
+        audit(current.getTenantType(), current.getTenantId(), current.getUuid(), null,
+                "EMAIL_SENT", "Provider accepted transactional email");
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void failTransactionalEmail(PracticeMessage attempt, String safeCode) {
+        PracticeMessage current = lockEmailAttempt(attempt);
+        if (current == null || current.getStatus() != MessageStatus.SENDING) return;
+        release(current, "FAIL:" + current.getUuid() + ":" + current.getAttempts());
+        current.setFailureCode(limitNullable(safeCode, 80));
+        current.setStatus(MessageStatus.FAILED);
+        messages.save(current);
+        audit(current.getTenantType(), current.getTenantId(), current.getUuid(), null,
+                "EMAIL_FAILED", safeCode);
+    }
+
+    @Transactional
+    public void completeInvoiceWhatsApp(PracticeMessage attempt, String providerMessageId) {
+        PracticeMessage current = lockInvoiceAttempt(attempt);
+        if (current == null || current.getStatus() != MessageStatus.SENDING) return;
+        settle(current);
+        current.setProviderMessageId(providerMessageId);
+        current.setSentAt(LocalDateTime.now());
+        current.setStatus(MessageStatus.SENT);
+        messages.save(current);
+        audit(current.getTenantType(), current.getTenantId(), current.getUuid(), null,
+                "INVOICE_SENT", "Billing WhatsApp accepted");
+    }
+
+    @Transactional
+    public void failInvoiceWhatsApp(PracticeMessage attempt, String safeCode) {
+        PracticeMessage current = lockInvoiceAttempt(attempt);
+        if (current == null || current.getStatus() != MessageStatus.SENDING) return;
+        release(current, "FAIL:" + current.getUuid() + ":" + current.getAttempts());
+        current.setFailureCode(safeCode);
+        current.setStatus(MessageStatus.FAILED);
+        messages.save(current);
+        audit(current.getTenantType(), current.getTenantId(), current.getUuid(), null,
+                "INVOICE_FAILED", safeCode);
     }
     @Transactional(readOnly=true)
     public MessageModel get(MessageTenantType type,Long tenantId,String uuid) { return model(require(type,tenantId,uuid)); }
@@ -152,6 +319,11 @@ public class MessagingLifecycleService {
     @Transactional
     public MessageModel action(MessageTenantType type,Long tenantId,String uuid,String action,String actor) {
         PracticeMessage m=requireForUpdate(type,tenantId,uuid);
+        if ("TREATMENT_INVOICE".equals(m.getSourceType())) {
+            throw new CustomException(
+                    "Billing invoice messages can only be retried from Billing",
+                    HttpStatus.CONFLICT);
+        }
         switch(action) {
             case "pause" -> {
                 if(m.getStatus()!=MessageStatus.QUEUED&&m.getStatus()!=MessageStatus.SCHEDULED)
@@ -242,6 +414,11 @@ public class MessagingLifecycleService {
 
     @Transactional
     public CreditsModel credits(MessageTenantType type,Long tenantId) {
+        return credits(type,tenantId,0,20);
+    }
+
+    @Transactional
+    public CreditsModel credits(MessageTenantType type,Long tenantId,Integer pageNumber,Integer pageSize) {
         List<WalletModel> wallets=new ArrayList<>();
         for(MessageChannel ch:MessageChannel.values()) {
             MessageWallet wallet=getOrCreateWallet(type,tenantId,ch);
@@ -250,8 +427,11 @@ public class MessagingLifecycleService {
                     rate.getIncludedMonthly(),rate.getPackCredits(),rate.getPackPriceExTax(),rate.getTaxPercent()));
         }
 
-        List<LedgerModel> ledger=ledgerRepository.findTop100ByTenantTypeAndTenantIdOrderByCreatedAtDesc(type,tenantId)
-                .stream().map(l->new LedgerModel(l.getChannel().name(),l.getEntryType(),l.getCreditDelta(),
+        Page<MessageLedgerEntry> ledgerPage=ledgerRepository
+                .findByTenantTypeAndTenantIdOrderByCreatedAtDesc(type,tenantId,
+                        messagingPageable(pageNumber,pageSize));
+        List<LedgerModel> ledger=ledgerPage.stream()
+                .map(l->new LedgerModel(l.getChannel().name(),l.getEntryType(),l.getCreditDelta(),
                         l.getReferenceId(),l.getAmountExTax(),l.getTaxAmount(),l.getCreatedAt())).toList();
         java.util.Map<String,Long> balance=new java.util.LinkedHashMap<>();
         java.util.Map<String,Long> used=new java.util.LinkedHashMap<>();
@@ -269,7 +449,28 @@ public class MessagingLifecycleService {
             options.add(new PurchaseOption(channel.name()+"_"+card.getPackCredits(),channel,card.getPackCredits(),
                     ex,tax,ex.add(tax).setScale(2,RoundingMode.HALF_UP),"INR"));
         }
-        return new CreditsModel(balance,used,ledger,options,wallets,ledger);
+        return new CreditsModel(balance,used,ledger,options,wallets,ledger,ledgerPage.getNumber(),
+                ledgerPage.getSize(),ledgerPage.getTotalElements(),ledgerPage.getTotalPages());
+    }
+
+    private static Pageable messagingPageable(Integer pageNumber,Integer pageSize) {
+        int page=pageNumber==null?0:pageNumber;
+        int size=pageSize==null?20:Math.min(100,pageSize);
+        if(page<0||page>10_000||size<1)
+            throw new CustomException("Invalid pagination parameters",HttpStatus.BAD_REQUEST);
+        return PageRequest.of(page,size);
+    }
+
+    private static <T> PaginationModel<T> zeroBasedPage(Page<T> page) {
+        return PaginationModel.<T>builder()
+                .models(page.getContent())
+                .pageNumber(page.getNumber())
+                .pageSize(page.getSize())
+                .totalElements(page.getTotalElements())
+                .totalPages(page.getTotalPages())
+                .isFirst(page.isFirst())
+                .isLast(page.isLast())
+                .build();
     }
 
     @Transactional(readOnly=true)
@@ -454,6 +655,11 @@ public class MessagingLifecycleService {
                     List.of(MessageStatus.SCHEDULED,MessageStatus.QUEUED,MessageStatus.PAUSED,MessageStatus.SENDING,
                             MessageStatus.SENT,MessageStatus.DELIVERED,MessageStatus.READ));
             if(m.getId()!=null && used>0) used--;
+            if (m.getTenantType() == MessageTenantType.CLINIC) {
+                used += clinicEmailActivities.countByClinic_IdAndPeriodStartAndStatusIn(
+                        m.getTenantId(), monthStart.toLocalDate(),
+                        List.of(ClinicEmailActivity.Status.RESERVED, ClinicEmailActivity.Status.ACCEPTED));
+            }
             free=free||used<rate.getIncludedMonthly();
         }
         if(free) credits=0;
@@ -515,6 +721,14 @@ public class MessagingLifecycleService {
     private PracticeMessage require(MessageTenantType type,Long tenantId,String uuid) {
         return messages.findByUuidAndTenantTypeAndTenantId(uuid,type,tenantId).orElseThrow(()->
                 new CustomException("Message not found",HttpStatus.NOT_FOUND));
+    }
+    private PracticeMessage lockInvoiceAttempt(PracticeMessage attempt) {
+        return lockEmailAttempt(attempt);
+    }
+    private PracticeMessage lockEmailAttempt(PracticeMessage attempt) {
+        if (attempt == null || attempt.getUuid() == null) return null;
+        return messages.lockByUuidAndTenant(
+                attempt.getUuid(), attempt.getTenantType(), attempt.getTenantId()).orElse(null);
     }
     private PracticeMessage requireForUpdate(MessageTenantType type,Long tenantId,String uuid) {
         return messages.lockByUuidAndTenant(uuid,type,tenantId).orElseThrow(()->
@@ -630,5 +844,17 @@ public class MessagingLifecycleService {
         return new PurchaseModel(p.getUuid(),p.getChannel().name()+"_"+p.getCredits(),p.getRazorpayOrderId(),
                 p.getCredits(),p.getAmountExTax(),p.getTaxAmount(),p.getTotalAmount(),"INR",p.getStatus(),
                 environment.getProperty(RazorPayConstant.KEY_ID));
+    }
+
+    private static String limit(String value, int length) {
+        String normalized = value == null || value.isBlank() ? "EMAIL" : value.trim();
+        return normalized.length() <= length ? normalized : normalized.substring(0, length);
+    }
+
+    private static String limitNullable(String value, int length) {
+        return value == null || value.isBlank() ? null : limit(value, length);
+    }
+
+    public record TransactionalEmailReservation(boolean allowed, PracticeMessage message) {
     }
 }

@@ -11,6 +11,7 @@ import com.kittyp.common.constants.ResponseMessage;
 import com.kittyp.common.dto.ApiResponse;
 import com.kittyp.common.dto.SuccessResponse;
 import com.kittyp.common.exception.CustomException;
+import com.kittyp.notification.enums.MessageChannel;
 import com.kittyp.notification.enums.MessageTenantType;
 import com.kittyp.notification.model.MessagingDtos.*;
 import com.kittyp.notification.service.MessagingLifecycleService;
@@ -27,9 +28,15 @@ public class DoctorMessagingController {
     @GetMapping("/overview") public ResponseEntity<SuccessResponse<Overview>> overview() {
         return ok(service.overview(MessageTenantType.DOCTOR,tenantId()));
     }
-    @GetMapping("/messages") public ResponseEntity<SuccessResponse<java.util.List<MessageModel>>> list(
-            @RequestParam(defaultValue="history") String view) {
-        return ok(service.list(MessageTenantType.DOCTOR,tenantId(),view));
+    @GetMapping("/messages") public ResponseEntity<?> list(
+            @RequestParam(defaultValue="history") String view,
+            @RequestParam(required=false) MessageChannel channel,
+            @RequestParam(required=false) Integer pageNumber,
+            @RequestParam(required=false) Integer pageSize) {
+        if(pageNumber==null&&pageSize==null)
+            return ok(service.list(MessageTenantType.DOCTOR,tenantId(),view));
+        return ok(service.listPage(MessageTenantType.DOCTOR,tenantId(),view,channel,
+                pageNumber==null?0:pageNumber,pageSize==null?20:pageSize));
     }
     @PostMapping("/messages") public ResponseEntity<SuccessResponse<java.util.List<MessageModel>>> create(
             @RequestBody @jakarta.validation.Valid CreateMessageRequest request) {
@@ -68,8 +75,10 @@ public class DoctorMessagingController {
             @RequestBody @jakarta.validation.Valid SettingsRequest request) {
         return ok(service.setPause(MessageTenantType.DOCTOR,tenantId(),request.effectivePaused(),email()));
     }
-    @GetMapping("/credits") public ResponseEntity<SuccessResponse<CreditsModel>> credits() {
-        return ok(service.credits(MessageTenantType.DOCTOR,tenantId()));
+    @GetMapping("/credits") public ResponseEntity<SuccessResponse<CreditsModel>> credits(
+            @RequestParam(defaultValue="0") Integer pageNumber,
+            @RequestParam(defaultValue="20") Integer pageSize) {
+        return ok(service.credits(MessageTenantType.DOCTOR,tenantId(),pageNumber,pageSize));
     }
     @GetMapping("/audit") public ResponseEntity<SuccessResponse<java.util.List<AuditModel>>> audit() {
         return ok(service.auditEvents(MessageTenantType.DOCTOR,tenantId()));

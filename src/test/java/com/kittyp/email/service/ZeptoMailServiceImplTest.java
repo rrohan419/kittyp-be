@@ -172,6 +172,28 @@ class ZeptoMailServiceImplTest {
 				mailCaptor.getValue().getMergeInfo().get("rejection_reason"));
 	}
 
+	@Test
+	void automationEmailMarksTheExistingLifecycleAsItsOwner() {
+		ZeptoMailSender sender = mock(ZeptoMailSender.class);
+		EmailAuditService auditService = mock(EmailAuditService.class);
+		Environment environment = mock(Environment.class);
+		when(environment.getProperty(TemplateConstant.ZEPTO_PET_VACCINE_REMINDER_EMAIL_TEMPLATE_ID))
+				.thenReturn("reminder-template");
+		when(sender.sendEmail(any())).thenReturn(response());
+		ZeptoMailServiceImpl service = new ZeptoMailServiceImpl(
+				sender, auditService, mock(UserDao.class), mock(VerificationCodeService.class),
+				mock(OrderDao.class), environment);
+
+		service.sendPetReminderEmail(true, "owner@example.com", "Alex", "Milo",
+				"Happy Paws", "123", "", "", "rabies", "Reminder", "Due", "01 Jan 2027",
+				"", 42L, true);
+
+		ArgumentCaptor<ZeptoMailDto> mailCaptor = ArgumentCaptor.forClass(ZeptoMailDto.class);
+		verify(sender).sendEmail(mailCaptor.capture());
+		assertEquals(42L, mailCaptor.getValue().getClinicAccountId());
+		assertEquals(true, mailCaptor.getValue().isMessagingWalletFunded());
+	}
+
 	private static ZeptoMailResponseModel response() {
 		ZeptoMailResponseModel.ZeptoMailData data = new ZeptoMailResponseModel.ZeptoMailData();
 		data.setCode("OK");

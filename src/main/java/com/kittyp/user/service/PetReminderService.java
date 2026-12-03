@@ -297,7 +297,7 @@ public class PetReminderService {
                     tenantType, tenantId, "PET_VACCINE_SCHEDULE", sourceUuid, stage, MessageChannel.EMAIL)) {
                 try {
                     attempted |= sendReminderEmail(true, email, name, petName, clinic, vaccineName, title, message,
-                            schedule.getDueDate().atStartOfDay());
+                            schedule.getDueDate().atStartOfDay(), tenantId != null);
                     if (tenantId != null) automationMessageBridge.markSent(
                             tenantType, tenantId, "PET_VACCINE_SCHEDULE", sourceUuid, stage, MessageChannel.EMAIL, null);
                 } catch (Exception e) {
@@ -358,7 +358,7 @@ public class PetReminderService {
         if (tenantId == null || automationMessageBridge.canDispatch(
                 tenantType, tenantId, "PET_REMINDER", reminder.getUuid(), stage, MessageChannel.EMAIL)) {
             try {
-                sendEmail(reminder, user, pet, petName, typeLabel);
+                sendEmail(reminder, user, pet, petName, typeLabel, tenantId != null);
                 if (tenantId != null) automationMessageBridge.markSent(
                         tenantType, tenantId, "PET_REMINDER", reminder.getUuid(), stage, MessageChannel.EMAIL, null);
             } catch (Exception e) {
@@ -410,7 +410,8 @@ public class PetReminderService {
         }
     }
 
-    private void sendEmail(PetReminder reminder, User user, Pet pet, String petName, String typeLabel) {
+    private void sendEmail(PetReminder reminder, User user, Pet pet, String petName, String typeLabel,
+            boolean messagingLifecycleManaged) {
         if (user.getEmail() == null || user.getEmail().isBlank()) {
             return;
         }
@@ -425,19 +426,30 @@ public class PetReminderService {
                     : String.format("%s has a %s due on %s", petName, typeLabel,
                             reminder.getDueAt().format(EMAIL_DATE));
             sendReminderEmail(vaccine, user.getEmail(), user.getFirstName(), petName, clinic, reminderName,
-                    title, message, reminder.getDueAt());
+                    title, message, reminder.getDueAt(), messagingLifecycleManaged);
         } catch (Exception e) {
+            if (messagingLifecycleManaged) {
+                throw e;
+            }
             log.warn("Reminder email failed for {}: {}", reminder.getUuid(), e.getMessage());
         }
     }
 
     private boolean sendReminderEmail(boolean vaccine, String email, String name, String petName, Clinic clinic,
-            String reminderName, String title, String message, LocalDateTime dueAt) {
+            String reminderName, String title, String message, LocalDateTime dueAt,
+            boolean messagingLifecycleManaged) {
         String time = dueAt.toLocalTime().equals(LocalTime.MIDNIGHT) ? "" : dueAt.format(EMAIL_TIME);
         String address = clinic == null ? null
                 : java.util.stream.Stream.of(clinic.getAddress(), clinic.getCity())
                         .filter(s -> s != null && !s.isBlank())
                         .collect(java.util.stream.Collectors.joining(", "));
+        if (messagingLifecycleManaged) {
+            return zeptoMailService.sendPetReminderEmail(vaccine, email, name, petName,
+                    clinic == null ? null : clinic.getName(),
+                    clinic == null ? null : clinic.getPhone(),
+                    address, null, reminderName, title, message, dueAt.format(EMAIL_DATE), time,
+                    clinic == null ? null : clinic.getId(), true);
+        }
         return zeptoMailService.sendPetReminderEmail(vaccine, email, name, petName,
                 clinic == null ? null : clinic.getName(),
                 clinic == null ? null : clinic.getPhone(),

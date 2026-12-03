@@ -44,6 +44,20 @@ public interface WhatsAppService {
             String filename,
             List<String> bodyParams);
 
+    /** Same document-template send with the provider message id when supported. */
+    default String sendDocumentTemplateWithId(
+            WhatsAppSenderCredentials sender,
+            String toE164Digits,
+            String templateName,
+            String languageCode,
+            String mediaId,
+            String filename,
+            List<String> bodyParams) {
+        sendDocumentTemplate(sender, toE164Digits, templateName, languageCode,
+                mediaId, filename, bodyParams);
+        return null;
+    }
+
     /**
      * Send an approved text-only template (vaccine / checkup / offers).
      */

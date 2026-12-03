@@ -17,6 +17,7 @@ import org.springframework.http.HttpStatus;
 import com.kittyp.clinic.dao.ClinicDao;
 import com.kittyp.clinic.dao.ClinicStaffDao;
 import com.kittyp.clinic.entity.Clinic;
+import com.kittyp.clinic.entity.ClinicDoctor;
 import com.kittyp.clinic.entity.ClinicStaff;
 import com.kittyp.clinic.enums.PracticeModel;
 import com.kittyp.clinic.repository.ClinicDoctorRepository;
@@ -64,9 +65,41 @@ class ClinicMessagingAccessTest {
         CustomException error = assertThrows(CustomException.class,
                 () -> service.requireMessagingAccess("org", staff.getEmail()));
         assertEquals(HttpStatus.FORBIDDEN, error.getHttpStatus());
+        assertThrows(CustomException.class,
+                () -> service.requireMessagingBillingAccess("org", staff.getEmail()));
 
         membership.setCanUseMessaging(true);
         assertDoesNotThrow(() -> service.requireMessagingAccess("org", staff.getEmail()));
+        assertDoesNotThrow(() -> service.requireMessagingBillingAccess("org", staff.getEmail()));
+    }
+
+    @Test
+    void associatedDoctorIsDeniedUntilOwnerGrantsMessagingAccess() {
+        User owner = user(1L, "owner@example.com");
+        User doctor = user(3L, "doctor@example.com");
+        Clinic clinic = clinic(10L, "org", PracticeModel.ORGANIZATION, owner);
+        ClinicDoctor affiliation = ClinicDoctor.builder()
+                .clinic(clinic)
+                .isActive(true)
+                .canUseMessaging(false)
+                .build();
+        when(clinicDao.findByUuid("org")).thenReturn(clinic);
+        when(userDao.userByEmail(doctor.getEmail())).thenReturn(doctor);
+        when(clinicStaffDao.isActiveMember(10L, 3L)).thenReturn(false);
+        when(clinicDoctorRepository.existsByClinic_IdAndDoctor_User_IdAndIsActiveTrue(10L, 3L))
+                .thenReturn(true);
+        when(clinicDoctorRepository.findFirstByClinic_IdAndDoctor_User_IdAndIsActiveTrue(10L, 3L))
+                .thenReturn(Optional.of(affiliation));
+
+        CustomException error = assertThrows(CustomException.class,
+                () -> service.requireMessagingAccess("org", doctor.getEmail()));
+        assertEquals(HttpStatus.FORBIDDEN, error.getHttpStatus());
+        assertThrows(CustomException.class,
+                () -> service.requireMessagingBillingAccess("org", doctor.getEmail()));
+
+        affiliation.setCanUseMessaging(true);
+        assertDoesNotThrow(() -> service.requireMessagingAccess("org", doctor.getEmail()));
+        assertDoesNotThrow(() -> service.requireMessagingBillingAccess("org", doctor.getEmail()));
     }
 
     private static Clinic clinic(Long id, String uuid, PracticeModel model, User owner) {

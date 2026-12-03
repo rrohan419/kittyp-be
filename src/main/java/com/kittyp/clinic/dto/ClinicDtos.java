@@ -163,9 +163,9 @@ public final class ClinicDtos {
         }
 
         public record OwnerSummaryModel(String ownerUuid, String name, String email, String phone, String address,
-                        Boolean linked, String linkedUserUuid) {
+                        Boolean linked, String linkedUserUuid, String whatsappNumber) {
                 public OwnerSummaryModel(String ownerUuid, String name, String email, String phone, String address) {
-                        this(ownerUuid, name, email, phone, address, null, null);
+                        this(ownerUuid, name, email, phone, address, null, null, null);
                 }
         }
 

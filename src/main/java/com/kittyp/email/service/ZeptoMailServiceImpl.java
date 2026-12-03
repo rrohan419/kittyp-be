@@ -454,6 +454,16 @@ public class ZeptoMailServiceImpl implements ZeptoMailService {
 	public boolean sendPetReminderEmail(boolean vaccine, String recipientEmail, String customerName, String petName,
 			String clinicName, String clinicPhone, String clinicAddress, String doctorName, String reminderName,
 			String reminderTitle, String reminderMessage, String reminderDate, String reminderTime, Long clinicId) {
+		return sendPetReminderEmail(vaccine, recipientEmail, customerName, petName, clinicName, clinicPhone,
+				clinicAddress, doctorName, reminderName, reminderTitle, reminderMessage, reminderDate, reminderTime,
+				clinicId, false);
+	}
+
+	@Override
+	public boolean sendPetReminderEmail(boolean vaccine, String recipientEmail, String customerName, String petName,
+			String clinicName, String clinicPhone, String clinicAddress, String doctorName, String reminderName,
+			String reminderTitle, String reminderMessage, String reminderDate, String reminderTime, Long clinicId,
+			boolean messagingLifecycleManaged) {
 		if (recipientEmail == null || recipientEmail.isBlank()) {
 			log.warn("Skipping pet reminder email: recipient is blank");
 			return false;
@@ -479,6 +489,7 @@ public class ZeptoMailServiceImpl implements ZeptoMailService {
 		mailDto.setRecipientEmail(recipientEmail.trim());
 		mailDto.setRecipientName(name);
 		mailDto.setClinicAccountId(clinicId);
+		mailDto.setMessagingWalletFunded(messagingLifecycleManaged);
 		return dispatch(mailDto, vaccine ? TemplateConstant.ZEPTO_PET_VACCINE_REMINDER_EMAIL_TEMPLATE_ID
 				: TemplateConstant.ZEPTO_PET_GENERIC_REMINDER_EMAIL_TEMPLATE_ID);
 	}

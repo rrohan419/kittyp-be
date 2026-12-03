@@ -104,6 +104,19 @@ public class WhatsAppCloudApiService implements WhatsAppService {
             String mediaId,
             String filename,
             List<String> bodyParams) {
+        sendDocumentTemplateWithId(sender, toE164Digits, templateName, languageCode,
+                mediaId, filename, bodyParams);
+    }
+
+    @Override
+    public String sendDocumentTemplateWithId(
+            WhatsAppSenderCredentials sender,
+            String toE164Digits,
+            String templateName,
+            String languageCode,
+            String mediaId,
+            String filename,
+            List<String> bodyParams) {
         WhatsAppSenderCredentials creds = requireSender(sender);
         Map<String, Object> headerParam = new LinkedHashMap<>();
         headerParam.put(KeyConstant.WHATSAPP_MESSAGE_TYPE, "document");
@@ -144,7 +157,7 @@ public class WhatsAppCloudApiService implements WhatsAppService {
         payload.put(KeyConstant.WHATSAPP_MESSAGE_TYPE, "template");
         payload.put("template", template);
 
-        postMessage(creds, payload);
+        return postMessage(creds, payload);
     }
 
     @Override

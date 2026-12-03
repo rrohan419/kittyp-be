@@ -13,6 +13,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.kittyp.email.repository.ClinicEmailActivityRepository;
 import com.kittyp.notification.entity.*;
 import com.kittyp.notification.enums.*;
 import com.kittyp.notification.model.MessagingDtos.CreateMessageRequest;
@@ -32,6 +33,7 @@ class MessagingLifecycleServiceTest {
     @Mock ObjectMapper objectMapper;
     @Mock org.springframework.core.env.Environment environment;
     @Mock com.kittyp.payment.service.RazorpayGateway razorpay;
+    @Mock ClinicEmailActivityRepository clinicEmailActivities;
     @InjectMocks MessagingLifecycleService service;
     MessageWallet wallet;
     MessageRateCard smsRate;
@@ -120,6 +122,83 @@ class MessagingLifecycleServiceTest {
                 MessageTenantType.CLINIC,999L);
     }
 
+    @Test void invoiceWhatsappAttemptReservesAndSettlesOneCredit() {
+        MessageWallet whatsappWallet = new MessageWallet();
+        whatsappWallet.setTenantType(MessageTenantType.CLINIC);
+        whatsappWallet.setTenantId(41L);
+        whatsappWallet.setChannel(MessageChannel.WHATSAPP);
+        whatsappWallet.setAvailableCredits(4L);
+        whatsappWallet.setReservedCredits(0L);
+        MessageRateCard whatsappRate = new MessageRateCard();
+        whatsappRate.setChannel(MessageChannel.WHATSAPP);
+        whatsappRate.setIncludedMonthly(0);
+        when(rateCards.get(MessageChannel.WHATSAPP)).thenReturn(whatsappRate);
+        when(wallets.findByTenantTypeAndTenantIdAndChannel(
+                MessageTenantType.CLINIC, 41L, MessageChannel.WHATSAPP))
+                .thenReturn(Optional.of(whatsappWallet));
+        when(wallets.lockWallet(
+                MessageTenantType.CLINIC, 41L, MessageChannel.WHATSAPP))
+                .thenReturn(Optional.of(whatsappWallet));
+        when(messages.saveAndFlush(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(messages.lockByUuidAndTenant(anyString(), eq(MessageTenantType.CLINIC), eq(41L)))
+                .thenAnswer(invocation -> messages.findByUuidAndTenantTypeAndTenantId(
+                        invocation.getArgument(0), MessageTenantType.CLINIC, 41L));
+
+        PracticeMessage attempt = service.beginInvoiceWhatsApp(
+                MessageTenantType.CLINIC, 41L, "9876543210", "Alex", "Milo",
+                "Invoice INV-1", "invoice-1", "staff@example.test");
+        when(messages.findByUuidAndTenantTypeAndTenantId(
+                attempt.getUuid(), MessageTenantType.CLINIC, 41L)).thenReturn(Optional.of(attempt));
+
+        assertEquals(MessageStatus.SENDING, attempt.getStatus());
+        assertEquals("TREATMENT_INVOICE", attempt.getSourceType());
+        assertEquals(3L, whatsappWallet.getAvailableCredits());
+        assertEquals(1L, whatsappWallet.getReservedCredits());
+
+        service.completeInvoiceWhatsApp(attempt, "wamid-invoice");
+
+        assertEquals(MessageStatus.SENT, attempt.getStatus());
+        assertEquals("wamid-invoice", attempt.getProviderMessageId());
+        assertEquals(3L, whatsappWallet.getAvailableCredits());
+        assertEquals(0L, whatsappWallet.getReservedCredits());
+        verify(ledger).save(argThat(entry -> "RESERVE".equals(entry.getEntryType())
+                && entry.getCreditDelta() == -1));
+        verify(ledger).save(argThat(entry -> "SETTLE".equals(entry.getEntryType())));
+    }
+
+    @Test void invoiceWhatsappFailureReleasesReservedCredit() {
+        MessageWallet whatsappWallet = new MessageWallet();
+        whatsappWallet.setTenantType(MessageTenantType.DOCTOR);
+        whatsappWallet.setTenantId(22L);
+        whatsappWallet.setChannel(MessageChannel.WHATSAPP);
+        whatsappWallet.setAvailableCredits(2L);
+        whatsappWallet.setReservedCredits(0L);
+        MessageRateCard whatsappRate = new MessageRateCard();
+        whatsappRate.setChannel(MessageChannel.WHATSAPP);
+        whatsappRate.setIncludedMonthly(0);
+        when(rateCards.get(MessageChannel.WHATSAPP)).thenReturn(whatsappRate);
+        when(wallets.findByTenantTypeAndTenantIdAndChannel(
+                MessageTenantType.DOCTOR, 22L, MessageChannel.WHATSAPP))
+                .thenReturn(Optional.of(whatsappWallet));
+        when(wallets.lockWallet(
+                MessageTenantType.DOCTOR, 22L, MessageChannel.WHATSAPP))
+                .thenReturn(Optional.of(whatsappWallet));
+        when(messages.saveAndFlush(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        PracticeMessage attempt = service.beginInvoiceWhatsApp(
+                MessageTenantType.DOCTOR, 22L, "9876543210", "Alex", "Milo",
+                "Invoice INV-2", "invoice-2", "doctor@example.test");
+        when(messages.lockByUuidAndTenant(
+                attempt.getUuid(), MessageTenantType.DOCTOR, 22L)).thenReturn(Optional.of(attempt));
+
+        service.failInvoiceWhatsApp(attempt, "PROVIDER_FAILED");
+
+        assertEquals(MessageStatus.FAILED, attempt.getStatus());
+        assertEquals(2L, whatsappWallet.getAvailableCredits());
+        assertEquals(0L, whatsappWallet.getReservedCredits());
+        verify(ledger).save(argThat(entry -> "RELEASE".equals(entry.getEntryType())
+                && entry.getCreditDelta() == 1));
+    }
+
     @Test void batchUsesChannelSpecificRecipientsAndStoresRenderedTemplateSnapshot() {
         MessageWallet emailWallet=new MessageWallet();
         emailWallet.setTenantType(MessageTenantType.DOCTOR);emailWallet.setTenantId(22L);
@@ -142,7 +221,7 @@ class MessagingLifecycleServiceTest {
                 "Appointment reminder","Email copy",null,null,"Milo",
                 java.util.List.of(MessageChannel.EMAIL,MessageChannel.SMS),
                 Map.of("SMS","approved_sms"),Map.of("code","42"),"Email copy",null,null,
-                "Rahul","owner@example.test","+919876543210");
+                "Rahul","owner@example.test","+919876543210","+919999999999");
         var result=service.createBatch(MessageTenantType.DOCTOR,22L,request,"doctor@example.test");
 
         var email=result.stream().filter(message->message.channel()==MessageChannel.EMAIL).findFirst().orElseThrow();
@@ -153,6 +232,116 @@ class MessagingLifecycleServiceTest {
         assertEquals("Rahul",sms.recipientName());
         assertEquals("42",sms.content());
         assertEquals("Email copy",email.content());
+        assertEquals("+919999999999",request.effectiveRecipient(MessageChannel.WHATSAPP));
+    }
+
+    @Test void transactionalClinicEmailCountsLegacyAllowanceBeforePaidCredits() {
+        MessageWallet emailWallet = emailWallet(4);
+        MessageRateCard emailRate = emailRate(2000);
+        when(rateCards.get(MessageChannel.EMAIL)).thenReturn(emailRate);
+        when(wallets.findByTenantTypeAndTenantIdAndChannel(
+                MessageTenantType.CLINIC, 41L, MessageChannel.EMAIL)).thenReturn(Optional.of(emailWallet));
+        when(wallets.lockWallet(
+                MessageTenantType.CLINIC, 41L, MessageChannel.EMAIL)).thenReturn(Optional.of(emailWallet));
+        when(messages.saveAndFlush(any())).thenAnswer(invocation -> {
+            PracticeMessage message = invocation.getArgument(0);
+            message.setId(301L);
+            return message;
+        });
+        when(messages.countByTenantTypeAndTenantIdAndChannelAndCreatedAtGreaterThanEqualAndStatusIn(
+                eq(MessageTenantType.CLINIC), eq(41L), eq(MessageChannel.EMAIL), any(), anyList()))
+                .thenReturn(1L);
+        when(clinicEmailActivities.countByClinic_IdAndPeriodStartAndStatusIn(eq(41L), any(), anyList()))
+                .thenReturn(1999L);
+
+        var reservation = service.beginTransactionalEmail(
+                41L, "owner@example.test", "Alex", "Invoice", "invoice-template", "INVOICE");
+
+        assertTrue(reservation.allowed());
+        assertTrue(Boolean.TRUE.equals(reservation.message().getFreeAllowanceReserved()));
+        assertEquals(4L, emailWallet.getAvailableCredits());
+        assertEquals(0L, emailWallet.getReservedCredits());
+        verify(ledger).save(argThat(entry -> "FREE_ALLOWANCE".equals(entry.getEntryType())));
+    }
+
+    @Test void transactionalClinicEmailUsesOnePaidCreditAfterAllowanceAndSettlesOnce() {
+        MessageWallet emailWallet = emailWallet(3);
+        when(rateCards.get(MessageChannel.EMAIL)).thenReturn(emailRate(2000));
+        when(wallets.findByTenantTypeAndTenantIdAndChannel(
+                MessageTenantType.CLINIC, 41L, MessageChannel.EMAIL)).thenReturn(Optional.of(emailWallet));
+        when(wallets.lockWallet(
+                MessageTenantType.CLINIC, 41L, MessageChannel.EMAIL)).thenReturn(Optional.of(emailWallet));
+        when(messages.saveAndFlush(any())).thenAnswer(invocation -> {
+            PracticeMessage message = invocation.getArgument(0);
+            message.setId(302L);
+            return message;
+        });
+        when(messages.countByTenantTypeAndTenantIdAndChannelAndCreatedAtGreaterThanEqualAndStatusIn(
+                eq(MessageTenantType.CLINIC), eq(41L), eq(MessageChannel.EMAIL), any(), anyList()))
+                .thenReturn(1L);
+        when(clinicEmailActivities.countByClinic_IdAndPeriodStartAndStatusIn(eq(41L), any(), anyList()))
+                .thenReturn(2000L);
+
+        var reservation = service.beginTransactionalEmail(
+                41L, "owner@example.test", "Alex", "Invoice", "invoice-template", "INVOICE");
+        when(messages.lockByUuidAndTenant(
+                reservation.message().getUuid(), MessageTenantType.CLINIC, 41L))
+                .thenReturn(Optional.of(reservation.message()));
+
+        assertEquals(2L, emailWallet.getAvailableCredits());
+        assertEquals(1L, emailWallet.getReservedCredits());
+
+        service.completeTransactionalEmail(reservation.message(), "provider-accepted");
+        service.completeTransactionalEmail(reservation.message(), "provider-accepted");
+
+        assertEquals(MessageStatus.SENT, reservation.message().getStatus());
+        assertEquals("provider-accepted", reservation.message().getProviderMessageId());
+        assertEquals(2L, emailWallet.getAvailableCredits());
+        assertEquals(0L, emailWallet.getReservedCredits());
+        verify(ledger, times(1)).save(argThat(entry -> "SETTLE".equals(entry.getEntryType())));
+    }
+
+    @Test void transactionalClinicEmailFailureReleasesPaidCreditAndKeepsHistory() {
+        MessageWallet emailWallet = emailWallet(2);
+        when(rateCards.get(MessageChannel.EMAIL)).thenReturn(emailRate(0));
+        when(wallets.findByTenantTypeAndTenantIdAndChannel(
+                MessageTenantType.CLINIC, 41L, MessageChannel.EMAIL)).thenReturn(Optional.of(emailWallet));
+        when(wallets.lockWallet(
+                MessageTenantType.CLINIC, 41L, MessageChannel.EMAIL)).thenReturn(Optional.of(emailWallet));
+        when(messages.saveAndFlush(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+        var reservation = service.beginTransactionalEmail(
+                41L, "owner@example.test", "Alex", "Invoice", "invoice-template", "INVOICE");
+        when(messages.lockByUuidAndTenant(
+                reservation.message().getUuid(), MessageTenantType.CLINIC, 41L))
+                .thenReturn(Optional.of(reservation.message()));
+        service.failTransactionalEmail(reservation.message(), "PROVIDER_REJECTED");
+
+        assertEquals(MessageStatus.FAILED, reservation.message().getStatus());
+        assertEquals("PROVIDER_REJECTED", reservation.message().getFailureCode());
+        assertEquals(2L, emailWallet.getAvailableCredits());
+        assertEquals(0L, emailWallet.getReservedCredits());
+        verify(ledger).save(argThat(entry -> "RELEASE".equals(entry.getEntryType())));
+    }
+
+    private static MessageWallet emailWallet(long credits) {
+        MessageWallet wallet = new MessageWallet();
+        wallet.setTenantType(MessageTenantType.CLINIC);
+        wallet.setTenantId(41L);
+        wallet.setChannel(MessageChannel.EMAIL);
+        wallet.setAvailableCredits(credits);
+        wallet.setReservedCredits(0L);
+        return wallet;
+    }
+
+    private static MessageRateCard emailRate(int includedMonthly) {
+        MessageRateCard rate = new MessageRateCard();
+        rate.setChannel(MessageChannel.EMAIL);
+        rate.setIncludedMonthly(includedMonthly);
+        rate.setSegmentSize(1);
+        rate.setPackCredits(1000);
+        rate.setPackPriceExTax(new BigDecimal("50"));
+        return rate;
     }
 
     private PracticeMessage createWithLength(int length) {

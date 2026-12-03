@@ -35,15 +35,30 @@ public class ClinicMessagingController {
     }
 
     @GetMapping("/messages")
-    public ResponseEntity<SuccessResponse<java.util.List<MessageModel>>> list(
-            @PathVariable String clinicUuid, @RequestParam(defaultValue = "history") String view) {
-        return ok(service.list(MessageTenantType.CLINIC, tenantId(clinicUuid), view));
+    public ResponseEntity<?> list(
+            @PathVariable String clinicUuid, @RequestParam(defaultValue = "history") String view,
+            @RequestParam(required = false) com.kittyp.notification.enums.MessageChannel channel,
+            @RequestParam(required = false) Integer pageNumber,
+            @RequestParam(required = false) Integer pageSize) {
+        Long id = tenantId(clinicUuid);
+        if (pageNumber == null && pageSize == null) {
+            return ok(service.list(MessageTenantType.CLINIC, id, view));
+        }
+        return ok(service.listPage(MessageTenantType.CLINIC, id, view, channel,
+                pageNumber == null ? 0 : pageNumber, pageSize == null ? 20 : pageSize));
     }
 
     @GetMapping("/communications")
-    public ResponseEntity<SuccessResponse<java.util.List<CommunicationHistoryModel>>> communications(
-            @PathVariable String clinicUuid) {
-        return ok(historyService.history(tenantId(clinicUuid)));
+    public ResponseEntity<?> communications(
+            @PathVariable String clinicUuid,
+            @RequestParam(required = false) Integer pageNumber,
+            @RequestParam(required = false) Integer pageSize) {
+        Long id = tenantId(clinicUuid);
+        if (pageNumber == null && pageSize == null) {
+            return ok(historyService.history(id));
+        }
+        return ok(historyService.historyPage(id, pageNumber == null ? 0 : pageNumber,
+                pageSize == null ? 20 : pageSize));
     }
 
     @PostMapping("/messages")
@@ -114,8 +129,11 @@ public class ClinicMessagingController {
     }
 
     @GetMapping("/credits")
-    public ResponseEntity<SuccessResponse<CreditsModel>> credits(@PathVariable String clinicUuid) {
-        return ok(service.credits(MessageTenantType.CLINIC, tenantId(clinicUuid)));
+    public ResponseEntity<SuccessResponse<CreditsModel>> credits(
+            @PathVariable String clinicUuid,
+            @RequestParam(defaultValue = "0") Integer pageNumber,
+            @RequestParam(defaultValue = "20") Integer pageSize) {
+        return ok(service.credits(MessageTenantType.CLINIC, tenantId(clinicUuid), pageNumber, pageSize));
     }
 
     @GetMapping("/audit")
@@ -123,7 +141,7 @@ public class ClinicMessagingController {
         return ok(service.auditEvents(MessageTenantType.CLINIC, tenantId(clinicUuid)));
     }
 
-    @PreAuthorize("hasAnyRole('ROLE_DOCTOR','ROLE_CLINIC_ADMIN')")
+    @PreAuthorize("hasAnyRole('ROLE_DOCTOR','ROLE_CLINIC_ADMIN','ROLE_CLINIC_STAFF')")
     @PostMapping("/credits/purchase")
     public ResponseEntity<SuccessResponse<PurchaseModel>> purchase(
             @PathVariable String clinicUuid, @RequestBody @jakarta.validation.Valid PurchaseRequest request) {
@@ -132,7 +150,7 @@ public class ClinicMessagingController {
                 request.bundleId()), HttpStatus.CREATED);
     }
 
-    @PreAuthorize("hasAnyRole('ROLE_DOCTOR','ROLE_CLINIC_ADMIN')")
+    @PreAuthorize("hasAnyRole('ROLE_DOCTOR','ROLE_CLINIC_ADMIN','ROLE_CLINIC_STAFF')")
     @PostMapping("/credits/purchase/verify")
     public ResponseEntity<SuccessResponse<PurchaseModel>> verify(
             @PathVariable String clinicUuid, @RequestBody @jakarta.validation.Valid VerifyPurchaseRequest request) {

@@ -27,11 +27,12 @@ public final class MessagingDtos {
             String content,
             @Size(max=160) String recipientName,
             @Email @Size(max=320) String recipientEmail,
-            @Size(max=32) String recipientPhone) {
+            @Size(max=32) String recipientPhone,
+            @Size(max=32) String recipientWhatsapp) {
         public CreateMessageRequest(MessageChannel channel,String recipient,String templateKey,Map<String,Object> variables,
                 String subject,String emailBody,LocalDateTime scheduledAt,String idempotencyKey) {
             this(channel,recipient,templateKey,variables,subject,emailBody,scheduledAt,idempotencyKey,
-                    null,null,null,null,null,null,null,null,null,null);
+                    null,                    null,null,null,null,null,null,null,null,null,null);
         }
         public Map<String,Object> effectiveVariables() {
             java.util.LinkedHashMap<String,Object> result=new java.util.LinkedHashMap<>();
@@ -58,7 +59,8 @@ public final class MessagingDtos {
             return templateKey;
         }
         public String effectiveRecipient(MessageChannel c) {
-            String channelRecipient=c==MessageChannel.EMAIL?recipientEmail:recipientPhone;
+            String channelRecipient=c==MessageChannel.EMAIL?recipientEmail
+                    :c==MessageChannel.WHATSAPP?recipientWhatsapp:recipientPhone;
             return channelRecipient==null||channelRecipient.isBlank()?recipient:channelRecipient;
         }
     }
@@ -67,10 +69,11 @@ public final class MessagingDtos {
             @Size(max=100000) String emailBody,LocalDateTime schedule,
             Map<String,Object> templateVariables,String templateId,String emailContent,
             @Size(max=512) String recipient,@Size(max=160) String recipientName,
-            @Email @Size(max=320) String recipientEmail,@Size(max=32) String recipientPhone) {
+            @Email @Size(max=320) String recipientEmail,@Size(max=32) String recipientPhone,
+            @Size(max=32) String recipientWhatsapp) {
         public PatchMessageRequest(LocalDateTime scheduledAt,String templateKey,Map<String,Object> variables,
                 String subject,String emailBody) {
-            this(scheduledAt,templateKey,variables,subject,emailBody,null,null,null,null,null,null,null,null);
+            this(scheduledAt,templateKey,variables,subject,emailBody,null,null,null,null,null,null,null,null,null);
         }
         public LocalDateTime effectiveSchedule(){return schedule==null?scheduledAt:schedule;}
         public Map<String,Object> effectiveVariables(){
@@ -81,7 +84,8 @@ public final class MessagingDtos {
         public String effectiveTemplate(){return templateId==null?templateKey:templateId;}
         public String effectiveEmailBody(){return emailContent==null?emailBody:emailContent;}
         public String effectiveRecipient(MessageChannel channel) {
-            String channelRecipient=channel==MessageChannel.EMAIL?recipientEmail:recipientPhone;
+            String channelRecipient=channel==MessageChannel.EMAIL?recipientEmail
+                    :channel==MessageChannel.WHATSAPP?recipientWhatsapp:recipientPhone;
             return channelRecipient==null||channelRecipient.isBlank()?recipient:channelRecipient;
         }
     }
@@ -132,7 +136,14 @@ public final class MessagingDtos {
             BigDecimal taxAmount,BigDecimal totalAmount,String currency) {}
     public record CreditsModel(Map<String,Long> balance,Map<String,Long> usedThisPeriod,
             List<LedgerModel> transactions,List<PurchaseOption> purchaseOptions,List<WalletModel> wallets,
-            List<LedgerModel> ledger) {}
+            List<LedgerModel> ledger,int pageNumber,int pageSize,long totalElements,int totalPages) {
+        public CreditsModel(Map<String,Long> balance,Map<String,Long> usedThisPeriod,
+                List<LedgerModel> transactions,List<PurchaseOption> purchaseOptions,List<WalletModel> wallets,
+                List<LedgerModel> ledger) {
+            this(balance,usedThisPeriod,transactions,purchaseOptions,wallets,ledger,0,ledger.size(),
+                    ledger.size(),ledger.isEmpty()?0:1);
+        }
+    }
     public record LedgerModel(String channel,String entryType,long creditDelta,String referenceId,
             BigDecimal amountExTax,BigDecimal taxAmount,LocalDateTime createdAt) {}
     public record CommunicationHistoryModel(String id,String source,MessageChannel channel,String status,

@@ -115,7 +115,7 @@ public class ConsultationInvoiceController {
             @PathVariable String uuid,
             @RequestParam(defaultValue = "false") boolean resendConfirmed) {
         ConsultationInvoice invoice = treatmentInvoiceService.sendInvoiceWhatsApp(
-                requireDoctorOperableInvoice(uuid), null, resendConfirmed);
+                requireDoctorOperableInvoice(uuid), null, resendConfirmed, currentUser());
         return responseBuilder.buildSuccessResponse(invoice, ResponseMessage.SUCCESS, HttpStatus.OK);
     }
 

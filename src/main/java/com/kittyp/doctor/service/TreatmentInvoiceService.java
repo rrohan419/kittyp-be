@@ -24,6 +24,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.kittyp.clinic.entity.Clinic;
 import com.kittyp.clinic.service.ClinicInventoryConsumptionService;
 import com.kittyp.clinic.entity.ClinicPetEnrollment;
+import com.kittyp.clinic.entity.ClinicPetOwner;
+import com.kittyp.clinic.enums.PracticeModel;
 import com.kittyp.clinic.repository.ClinicDoctorRepository;
 import com.kittyp.clinic.repository.ClinicPetEnrollmentRepository;
 import com.kittyp.clinic.repository.ClinicPetOwnerRepository;
@@ -46,8 +48,12 @@ import com.kittyp.doctor.entity.DoctorProfile;
 import com.kittyp.doctor.enums.ConsultationInvoiceStatus;
 import com.kittyp.doctor.enums.TreatmentInvoiceItemType;
 import com.kittyp.doctor.repository.ConsultationInvoiceRepository;
+import com.kittyp.doctor.repository.DoctorProfileRepository;
+import com.kittyp.notification.entity.PracticeMessage;
+import com.kittyp.notification.enums.MessageTenantType;
 import com.kittyp.payment.util.InvoicePdfFileNamer;
 import com.kittyp.payment.util.PdfGenerator;
+import com.kittyp.notification.service.MessagingLifecycleService;
 import com.kittyp.notification.service.OutboundMessageService;
 import com.kittyp.notification.service.WhatsAppPhones;
 import com.kittyp.user.entity.Pet;
@@ -81,6 +87,8 @@ public class TreatmentInvoiceService {
     private final PdfGenerator pdfGenerator;
     private final S3StorageService s3StorageService;
     private final OutboundMessageService outboundMessageService;
+    private final MessagingLifecycleService messagingLifecycleService;
+    private final DoctorProfileRepository doctorProfileRepository;
     private final AlphanumericIdService alphanumericIdService;
     private final ZeptoMailService zeptoMailService;
     private final ClinicInventoryConsumptionService inventoryConsumptionService;
@@ -135,6 +143,7 @@ public class TreatmentInvoiceService {
         String petUuid = blankToNull(request.getPetUuid());
         if (petUuid != null && clinic != null) {
             Pet pet = requireInvoiceClinicPet(clinic, petUuid);
+            petUuid = pet.getUuid();
             if (owner != null && pet.getClinicOwner() != null && pet.getClinicOwner().getLinkedUser() != null
                     && !pet.getClinicOwner().getLinkedUser().getId().equals(owner.getId())) {
                 throw new CustomException("Pet does not belong to the specified owner at this clinic.",
@@ -159,7 +168,7 @@ public class TreatmentInvoiceService {
                 .visitUuid(visitUuid)
                 .lineItems(writeJson(items))
                 .petSnapshot(writeJson(petSnapshot(request)))
-                .ownerSnapshot(writeJson(ownerSnapshot(request, owner)))
+                .ownerSnapshot(writeJson(ownerSnapshot(request, owner, invoiceClinicOwner(clinic, petUuid))))
                 .consultationDate(request.getConsultationDate() != null
                         ? request.getConsultationDate()
                         : LocalDate.now())
@@ -218,7 +227,7 @@ public class TreatmentInvoiceService {
             return CreateInvoiceResultDto.of(invoice);
         }
         try {
-            invoice = sendInvoiceWhatsApp(invoice, null);
+            invoice = sendInvoiceWhatsApp(invoice, null, false, doctor);
             return CreateInvoiceResultDto.sent(invoice);
         } catch (Exception e) {
             String msg = e.getMessage() != null && !e.getMessage().isBlank()
@@ -267,7 +276,7 @@ public class TreatmentInvoiceService {
         if (!sendToOwner) {
             return CreateInvoiceResultDto.of(invoice);
         }
-        return sendInvoiceToOwner(invoice, null);
+        return sendInvoiceToOwner(invoice, null, actor);
     }
 
     private ConsultationInvoice resolveOrCreateClinicInvoice(
@@ -288,14 +297,19 @@ public class TreatmentInvoiceService {
         return createForClinic(clinic, actor, request);
     }
 
-    @Transactional
     public ConsultationInvoice sendInvoiceWhatsApp(ConsultationInvoice invoice, String overridePhone) {
         return sendInvoiceWhatsApp(invoice, overridePhone, false);
     }
 
     public ConsultationInvoice sendInvoiceWhatsApp(
             ConsultationInvoice invoice, String overridePhone, boolean resendConfirmed) {
-        CreateInvoiceResultDto result = sendInvoiceToOwner(invoice, overridePhone);
+        return sendInvoiceWhatsApp(invoice, overridePhone, resendConfirmed,
+                invoice == null ? null : invoice.getDoctor());
+    }
+
+    public ConsultationInvoice sendInvoiceWhatsApp(
+            ConsultationInvoice invoice, String overridePhone, boolean resendConfirmed, User actor) {
+        CreateInvoiceResultDto result = sendInvoiceToOwner(invoice, overridePhone, actor);
         if (!result.isWhatsappSent()) {
             String msg = result.getWhatsappError();
             throw new CustomException(
@@ -306,16 +320,16 @@ public class TreatmentInvoiceService {
     }
 
     private String canonicalOwnerPhoneOrNull(ConsultationInvoice invoice) {
+        String currentWhatsapp = invoiceWhatsappPhone(invoice);
+        if (currentWhatsapp != null) {
+            return currentWhatsapp;
+        }
         Map<String, Object> ownerSnap = readMap(invoice.getOwnerSnapshot());
         String fromSnap = stringVal(ownerSnap.get("ownerPhone"), null);
         if (fromSnap != null && !fromSnap.isBlank()) {
             return fromSnap;
         }
-        String ownerWhatsapp = ownerWhatsappPhone(invoice.getOwner());
-        if (ownerWhatsapp != null) {
-            return ownerWhatsapp;
-        }
-        return null;
+        return ownerNormalPhone(invoice.getOwner());
     }
 
     private String findOwnerPhone(ConsultationInvoice invoice, String overridePhone) {
@@ -351,6 +365,11 @@ public class TreatmentInvoiceService {
 
     /** Send the invoice PDF on WhatsApp. Email is sent separately when the invoice is paid. */
     public CreateInvoiceResultDto sendInvoiceToOwner(ConsultationInvoice invoice, String overridePhone) {
+        return sendInvoiceToOwner(invoice, overridePhone, invoice == null ? null : invoice.getDoctor());
+    }
+
+    public CreateInvoiceResultDto sendInvoiceToOwner(
+            ConsultationInvoice invoice, String overridePhone, User actor) {
         ConsultationInvoice managed = invoice.getUuid() != null
                 ? invoiceRepository.findByUuid(invoice.getUuid()).orElse(invoice)
                 : invoice;
@@ -380,29 +399,69 @@ public class TreatmentInvoiceService {
         boolean whatsappSent = false;
         String whatsappError = null;
         if (phone != null) {
+            PracticeMessage attempt = null;
             try {
-                outboundMessageService.requireInvoiceTemplateApproved();
+                MessagingTenant tenant = invoiceMessagingTenant(managed);
+                attempt = messagingLifecycleService.beginInvoiceWhatsApp(
+                        tenant.type(), tenant.id(), phone, ownerName, petName,
+                        "Invoice " + invoiceNo, managed.getUuid(),
+                        actor == null ? null : actor.getEmail());
                 Pet petEntity = null;
                 if (managed.getPetUuid() != null) {
                     petEntity = petsRepository.findByUuid(managed.getPetUuid());
                 }
-                outboundMessageService.sendInvoiceWhatsApp(
+                String providerMessageId = outboundMessageService.sendInvoiceWhatsApp(
                         phone,
                         pdf,
                         filename,
                         List.of(ownerName, clinicName, petName, invoiceNo, amount),
                         managed.getOwner(),
                         petEntity);
+                messagingLifecycleService.completeInvoiceWhatsApp(attempt, providerMessageId);
                 whatsappSent = true;
             } catch (Exception e) {
                 whatsappError = e.getMessage() != null && !e.getMessage().isBlank()
                         ? e.getMessage()
                         : "WhatsApp send failed";
+                if (attempt != null) {
+                    try {
+                        messagingLifecycleService.failInvoiceWhatsApp(attempt, safeFailureCode(e));
+                    } catch (Exception releaseFailure) {
+                        log.error("Invoice {} WhatsApp reservation release failed: {}",
+                                managed.getUuid(), releaseFailure.getMessage());
+                    }
+                }
                 log.warn("Invoice {} WhatsApp send failed: {}", managed.getUuid(), whatsappError);
             }
         }
 
         return CreateInvoiceResultDto.channels(managed, whatsappSent, whatsappError, false, null);
+    }
+
+    private MessagingTenant invoiceMessagingTenant(ConsultationInvoice invoice) {
+        Clinic clinic = invoice.getClinic();
+        if (clinic != null && clinic.getPracticeModel() != PracticeModel.PERSONAL_PRACTICE) {
+            return new MessagingTenant(MessageTenantType.CLINIC, clinic.getId());
+        }
+        if (invoice.getDoctor() == null || invoice.getDoctor().getId() == null) {
+            throw new CustomException("Invoice doctor scope is unavailable", HttpStatus.CONFLICT);
+        }
+        DoctorProfile profile = doctorProfileRepository.findByUser_Id(invoice.getDoctor().getId());
+        if (profile == null || profile.getId() == null) {
+            throw new CustomException("Doctor messaging scope is unavailable", HttpStatus.CONFLICT);
+        }
+        return new MessagingTenant(MessageTenantType.DOCTOR, profile.getId());
+    }
+
+    private static String safeFailureCode(Exception failure) {
+        if (failure instanceof CustomException custom
+                && custom.getHttpStatus() != null) {
+            return "WHATSAPP_HTTP_" + custom.getHttpStatus().value();
+        }
+        return "WHATSAPP_SEND_FAILED";
+    }
+
+    private record MessagingTenant(MessageTenantType type, Long id) {
     }
 
     /** Email the paid invoice PDF to the owner. Failures are logged and do not undo payment. */
@@ -779,6 +838,7 @@ public class TreatmentInvoiceService {
         String petUuid = blankToNull(request.getPetUuid());
         if (petUuid != null) {
             Pet pet = requireInvoiceClinicPet(clinic, petUuid);
+            petUuid = pet.getUuid();
             if (owner != null && pet.getClinicOwner() != null && pet.getClinicOwner().getLinkedUser() != null
                     && !pet.getClinicOwner().getLinkedUser().getId().equals(owner.getId())) {
                 throw new CustomException("Pet does not belong to the specified owner at this clinic.",
@@ -803,7 +863,7 @@ public class TreatmentInvoiceService {
                 .visitUuid(visitUuid)
                 .lineItems(writeJson(items))
                 .petSnapshot(writeJson(petSnapshot(request)))
-                .ownerSnapshot(writeJson(ownerSnapshot(request, owner)))
+                .ownerSnapshot(writeJson(ownerSnapshot(request, owner, invoiceClinicOwner(clinic, petUuid))))
                 .consultationDate(request.getConsultationDate() != null
                         ? request.getConsultationDate()
                         : LocalDate.now())
@@ -869,14 +929,18 @@ public class TreatmentInvoiceService {
     }
 
     private String canonicalOwnerPhone(ConsultationInvoice invoice) {
+        String currentWhatsapp = invoiceWhatsappPhone(invoice);
+        if (currentWhatsapp != null) {
+            return currentWhatsapp;
+        }
         Map<String, Object> ownerSnap = readMap(invoice.getOwnerSnapshot());
         String fromSnap = stringVal(ownerSnap.get("ownerPhone"), null);
         if (fromSnap != null && !fromSnap.isBlank()) {
             return fromSnap;
         }
-        String ownerWhatsapp = ownerWhatsappPhone(invoice.getOwner());
-        if (ownerWhatsapp != null) {
-            return ownerWhatsapp;
+        String ownerPhone = ownerNormalPhone(invoice.getOwner());
+        if (ownerPhone != null) {
+            return ownerPhone;
         }
         throw new CustomException("Owner phone is required to send invoice on WhatsApp", HttpStatus.BAD_REQUEST);
     }
@@ -925,7 +989,8 @@ public class TreatmentInvoiceService {
         invoice.setVisitUuid(visitUuid != null ? visitUuid : invoice.getVisitUuid());
         invoice.setLineItems(writeJson(items));
         invoice.setPetSnapshot(writeJson(petSnapshot(request)));
-        invoice.setOwnerSnapshot(writeJson(ownerSnapshot(request, invoice.getOwner())));
+        invoice.setOwnerSnapshot(writeJson(ownerSnapshot(request, invoice.getOwner(),
+                invoiceClinicOwner(invoice.getClinic(), invoice.getPetUuid()))));
         if (request.getConsultationDate() != null) {
             invoice.setConsultationDate(request.getConsultationDate());
         }
@@ -1252,11 +1317,12 @@ public class TreatmentInvoiceService {
         return map;
     }
 
-    private Map<String, Object> ownerSnapshot(CreateConsultationInvoiceDto request, User owner) {
+    private Map<String, Object> ownerSnapshot(
+            CreateConsultationInvoiceDto request, User owner, ClinicPetOwner clinicOwner) {
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("ownerName", request.getOwnerName() != null ? request.getOwnerName()
                 : owner != null ? fullName(owner) : null);
-        map.put("ownerPhone", resolveSnapshotPhone(request, owner));
+        map.put("ownerPhone", resolveSnapshotPhone(request, owner, clinicOwner));
         map.put("ownerEmail", request.getOwnerEmail() != null ? request.getOwnerEmail()
                 : owner != null ? owner.getEmail() : null);
         map.put("ownerAddress", request.getOwnerAddress());
@@ -1264,13 +1330,30 @@ public class TreatmentInvoiceService {
     }
 
     /**
-     * When a linked platform user exists, prefer their phone and reject a
-     * mismatched client value
-     * so create+send cannot retarget WhatsApp to an arbitrary number.
+     * Prefer the clinic owner's WhatsApp, then the linked user's WhatsApp, and
+     * reject an entered phone that does not match any trusted owner number.
      */
     private String resolveSnapshotPhone(CreateConsultationInvoiceDto request, User owner) {
-        String fromOwner = ownerWhatsappPhone(owner);
+        return resolveSnapshotPhone(request, owner, null);
+    }
+
+    private String resolveSnapshotPhone(
+            CreateConsultationInvoiceDto request, User owner, ClinicPetOwner clinicOwner) {
+        String dedicatedWhatsapp = clinicOwnerWhatsappPhone(clinicOwner);
+        if (dedicatedWhatsapp == null && owner != null) {
+            dedicatedWhatsapp = userWhatsappPhone(owner);
+        }
         String fromReq = blankToNull(request.getOwnerPhone());
+        if (dedicatedWhatsapp != null) {
+            if (fromReq != null && !phoneMatchesAny(fromReq, trustedOwnerNumbers(owner, clinicOwner))) {
+                throw new CustomException(
+                        "Owner phone must match the linked patient WhatsApp number",
+                        HttpStatus.BAD_REQUEST);
+            }
+            return dedicatedWhatsapp;
+        }
+
+        String fromOwner = ownerWhatsappPhone(owner);
         if (fromOwner != null && fromReq != null) {
             String ownerDigits = WhatsAppPhones.toE164Digits(fromOwner, "91");
             String reqDigits = WhatsAppPhones.toE164Digits(fromReq, "91");
@@ -1290,6 +1373,88 @@ public class TreatmentInvoiceService {
             return blankToNull(owner.getWhatsappNumber());
         }
         return blankToNull(owner.getPhoneNumber());
+    }
+
+    private static String userWhatsappPhone(User user) {
+        return user == null ? null : blankToNull(user.getWhatsappNumber());
+    }
+
+    private static String ownerNormalPhone(User owner) {
+        return owner == null ? null : blankToNull(owner.getPhoneNumber());
+    }
+
+    private static String clinicOwnerWhatsappPhone(ClinicPetOwner owner) {
+        if (owner == null) {
+            return null;
+        }
+        String ownWhatsapp = blankToNull(owner.getWhatsappNumber());
+        if (ownWhatsapp != null) {
+            return ownWhatsapp;
+        }
+        return userWhatsappPhone(owner.getLinkedUser());
+    }
+
+    private String invoiceWhatsappPhone(ConsultationInvoice invoice) {
+        ClinicPetOwner clinicOwner = invoiceClinicOwner(invoice.getClinic(), invoice.getPetUuid());
+        String whatsapp = clinicOwnerWhatsappPhone(clinicOwner);
+        if (whatsapp != null) {
+            return whatsapp;
+        }
+        return userWhatsappPhone(invoice.getOwner());
+    }
+
+    private ClinicPetOwner invoiceClinicOwner(Clinic clinic, String petUuid) {
+        if (clinic == null || clinic.getId() == null || petUuid == null || petUuid.isBlank()
+                || clinicPetEnrollmentRepository == null) {
+            return null;
+        }
+        Optional<ClinicPetEnrollment> enrollment = clinicPetEnrollmentRepository
+                .findByClinic_IdAndPet_UuidAndIsActiveTrue(clinic.getId(), petUuid);
+        if (enrollment.isPresent()) {
+            return enrollment.get().getClinicOwner();
+        }
+        return clinicPetEnrollmentRepository.findByClinic_IdAndIsActiveTrue(clinic.getId()).stream()
+                .filter(row -> row.getPet() != null
+                        && (petUuid.equalsIgnoreCase(row.getPet().getUuid())
+                                || (row.getPet().getPatientNumber() != null
+                                        && petUuid.equalsIgnoreCase(row.getPet().getPatientNumber()))))
+                .map(ClinicPetEnrollment::getClinicOwner)
+                .findFirst()
+                .orElse(null);
+    }
+
+    private static List<String> trustedOwnerNumbers(User owner, ClinicPetOwner clinicOwner) {
+        List<String> numbers = new ArrayList<>();
+        if (clinicOwner != null) {
+            numbers.add(clinicOwner.getWhatsappNumber());
+            numbers.add(clinicOwner.getPhone());
+            if (clinicOwner.getLinkedUser() != null) {
+                numbers.add(clinicOwner.getLinkedUser().getWhatsappNumber());
+                numbers.add(clinicOwner.getLinkedUser().getPhoneNumber());
+            }
+        }
+        if (owner != null) {
+            numbers.add(owner.getWhatsappNumber());
+            numbers.add(owner.getPhoneNumber());
+        }
+        return numbers;
+    }
+
+    private static boolean phoneMatchesAny(String candidate, List<String> numbers) {
+        String candidateDigits = WhatsAppPhones.toE164Digits(candidate, "91");
+        for (String number : numbers) {
+            if (number == null || number.isBlank()) {
+                continue;
+            }
+            try {
+                if (candidateDigits.equals(WhatsAppPhones.toE164Digits(number, "91"))) {
+                    return true;
+                }
+            } catch (CustomException ignored) {
+                // Skip malformed legacy values; they are not trusted destinations.
+            }
+        }
+        return false;
     }
 
     /**

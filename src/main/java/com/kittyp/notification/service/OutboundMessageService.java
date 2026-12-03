@@ -79,7 +79,7 @@ public class OutboundMessageService {
                 configuredValue(invoiceTemplateLang, "en"));
     }
 
-    public void sendInvoiceWhatsApp(
+    public String sendInvoiceWhatsApp(
             String ownerPhone,
             byte[] pdfBytes,
             String filename,
@@ -92,13 +92,14 @@ public class OutboundMessageService {
         String templateName = configuredValue(invoiceTemplate, "invoice");
         String templateLanguage = configuredValue(invoiceTemplateLang, "en");
         String mediaId = whatsAppService.uploadDocumentPdf(sender, pdfBytes, filename);
-        whatsAppService.sendDocumentTemplate(
+        String providerMessageId = whatsAppService.sendDocumentTemplateWithId(
                 sender, to, templateName, templateLanguage, mediaId, filename, bodyParams);
         audit(auditUser, auditPet, NotificationType.INVOICE_SENT, NotificationChannel.WHATSAPP, Map.of(
                 "to", to,
                 "template", templateName,
                 "filename", filename,
                 "phoneNumberId", sender.phoneNumberId()));
+        return providerMessageId;
     }
 
     private static String configuredValue(String value, String fallback) {

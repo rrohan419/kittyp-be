@@ -66,15 +66,33 @@ public class KittypWhatsAppMessagingService {
     }
 
     public ApprovedTemplate requireInvoiceDocumentTemplate(String name, String language) {
-        return listApprovedTemplates().stream()
+        List<ApprovedTemplate> approvedTemplates = listApprovedTemplates();
+        ApprovedTemplate documentTemplate = approvedTemplates.stream()
                 .filter(template -> template.requiresDocument()
                         && template.name().equalsIgnoreCase(name)
                         && template.language().equalsIgnoreCase(language))
                 .findFirst()
-                .orElseThrow(() -> new CustomException(
-                        "No approved DOCUMENT template named '" + name
-                                + "' was found on Kittyp's configured WhatsApp Business Account. "
-                                + "Approve the invoice template on that WABA, not another account.",
-                        HttpStatus.SERVICE_UNAVAILABLE));
+                .orElse(null);
+        if (documentTemplate != null) {
+            return documentTemplate;
+        }
+
+        boolean matchingTextTemplate = approvedTemplates.stream()
+                .anyMatch(template -> !template.requiresDocument()
+                        && template.name().equalsIgnoreCase(name)
+                        && template.language().equalsIgnoreCase(language));
+        if (matchingTextTemplate) {
+            throw new CustomException(
+                    "WhatsApp template '" + name + "' (" + language
+                            + ") is approved, but its header is TEXT, not DOCUMENT. "
+                            + "Create or select an invoice template with a PDF DOCUMENT header.",
+                    HttpStatus.SERVICE_UNAVAILABLE);
+        }
+
+        throw new CustomException(
+                "No approved DOCUMENT template named '" + name
+                        + "' was found on Kittyp's configured WhatsApp Business Account. "
+                        + "Approve the invoice template on that WABA, not another account.",
+                HttpStatus.SERVICE_UNAVAILABLE);
     }
 }

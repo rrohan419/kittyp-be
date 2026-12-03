@@ -134,7 +134,7 @@ class OutboundMessageServiceTest {
                 null);
 
         verify(whatsAppService).uploadDocumentPdf(eq(sender), any(), eq("INV.pdf"));
-        verify(whatsAppService).sendDocumentTemplate(
+        verify(whatsAppService).sendDocumentTemplateWithId(
                 eq(sender),
                 eq("919876543210"),
                 eq("invoice"),
@@ -174,7 +174,7 @@ class OutboundMessageServiceTest {
                 List.of("Owner", "Clinic", "Pet", "INV-1", "100.00"),
                 null,
                 null));
-        verify(whatsAppService, never()).sendDocumentTemplate(
+        verify(whatsAppService, never()).sendDocumentTemplateWithId(
                 any(), anyString(), anyString(), anyString(), anyString(), anyString(), anyList());
     }
 

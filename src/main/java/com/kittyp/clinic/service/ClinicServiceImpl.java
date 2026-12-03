@@ -561,13 +561,7 @@ public class ClinicServiceImpl implements ClinicService {
 
     @Override
     public void requireMessagingBillingAccess(String clinicUuid, String email) {
-        Clinic clinic = access(clinicUuid, email);
-        requireOrganizationClinic(clinic);
-        User user = userDao.userByEmail(email);
-        if (clinic.getOwner() == null || !clinic.getOwner().getId().equals(user.getId())) {
-            throw new CustomException("Only the clinic owner can purchase messaging credits",
-                    HttpStatus.FORBIDDEN);
-        }
+        requireMessagingAccess(clinicUuid, email);
     }
 
     @Override
@@ -2752,12 +2746,13 @@ public class ClinicServiceImpl implements ClinicService {
         boolean linked = owner.getLinkedUser() != null;
         return new OwnerSummaryModel(owner.getUuid(), clinicOwnerName(owner), owner.getEmail(),
                 formatClinicPhone(preferredOwnerPhone(owner)), owner.getAddress(), linked,
-                linked ? owner.getLinkedUser().getUuid() : null);
+                linked ? owner.getLinkedUser().getUuid() : null, preferredOwnerWhatsapp(owner));
     }
 
     private OwnerSummaryModel platformOwnerSummary(User owner) {
         return new OwnerSummaryModel(owner.getUuid(), fullName(owner), owner.getEmail(), formatPhone(owner),
-                primaryAddress(owner), true, owner.getUuid());
+                primaryAddress(owner), true, owner.getUuid(),
+                owner.getWhatsappNumber());
     }
 
     private PatientDetailModel platformOwnerPatientDetail(Clinic clinic, Pet selected, User owner) {
@@ -2886,6 +2881,19 @@ public class ClinicServiceImpl implements ClinicService {
             }
         }
         return owner.getPhone();
+    }
+
+    private static String preferredOwnerWhatsapp(ClinicPetOwner owner) {
+        if (owner == null) {
+            return null;
+        }
+        if (owner.getWhatsappNumber() != null && !owner.getWhatsappNumber().isBlank()) {
+            return owner.getWhatsappNumber();
+        }
+        if (owner.getLinkedUser() != null) {
+            return owner.getLinkedUser().getWhatsappNumber();
+        }
+        return null;
     }
 
     private String blankToNull(String value) {
