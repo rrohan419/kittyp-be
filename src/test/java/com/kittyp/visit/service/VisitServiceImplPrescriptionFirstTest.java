@@ -3,10 +3,12 @@ package com.kittyp.visit.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -20,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.ArgumentCaptor;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 
@@ -41,6 +44,7 @@ import com.kittyp.doctor.enums.DoctorStatus;
 import com.kittyp.doctor.repository.DoctorReviewRepository;
 import com.kittyp.user.dao.UserDao;
 import com.kittyp.user.entity.Pet;
+import com.kittyp.user.entity.PetWeightLog;
 import com.kittyp.user.entity.User;
 import com.kittyp.user.repository.PetsRepository;
 import com.kittyp.visit.dao.VisitDao;
@@ -164,6 +168,96 @@ class VisitServiceImplPrescriptionFirstTest {
         assertEquals("pet-1", model.petUuid());
         assertEquals("4.5", pet.getWeight());
         verify(petWeightLogRepository).save(any(com.kittyp.user.entity.PetWeightLog.class));
+    }
+
+    @Test
+    void recordsTheSameWeightForAnotherVisitAndUpdatesTheProfile() {
+        when(visitDao.findByPetAndClinic("pet-1", 10L)).thenReturn(List.of());
+        PetWeightLog previous = PetWeightLog.builder().pet(pet).weight(4.5)
+                .recordedAt(LocalDateTime.now().minusDays(1)).build();
+        when(petWeightLogRepository.findFirstByPet_UuidOrderByRecordedAtDesc("pet-1"))
+                .thenReturn(Optional.of(previous));
+
+        VisitModel model = visitService.createPrescriptionFirst(request(false), "doc@example.com");
+
+        ArgumentCaptor<PetWeightLog> captor = ArgumentCaptor.forClass(PetWeightLog.class);
+        verify(petWeightLogRepository).save(captor.capture());
+        assertEquals(model.uuid(), captor.getValue().getVisitUuid());
+        assertEquals(4.5, captor.getValue().getWeight());
+        assertEquals("4.5", pet.getWeight());
+    }
+
+    @Test
+    void scheduledAppointmentChartUpdatesProfileAndWeightHistory() {
+        DoctorProfile doctor = doctorProfileDao.findByUserId(8L);
+        Visit visit = Visit.builder().uuid("scheduled-visit").clinic(clinic).pet(pet).doctor(doctor)
+                .source(VisitSource.SCHEDULED).channel(BookingMode.IN_PERSON)
+                .status(VisitStatus.IN_PROGRESS).urgency(VisitUrgency.ROUTINE).build();
+        saved.set(visit);
+
+        visitService.saveChart("scheduled-visit", chart, "doc@example.com");
+
+        ArgumentCaptor<PetWeightLog> captor = ArgumentCaptor.forClass(PetWeightLog.class);
+        verify(petWeightLogRepository).save(captor.capture());
+        assertEquals("scheduled-visit", captor.getValue().getVisitUuid());
+        assertEquals(4.5, captor.getValue().getWeight());
+        assertEquals("4.5", pet.getWeight());
+    }
+
+    @Test
+    void editingTheSameVisitUpdatesItsExistingWeightEntry() {
+        when(visitDao.findByPetAndClinic("pet-1", 10L)).thenReturn(List.of());
+        VisitModel model = visitService.createPrescriptionFirst(request(false), "doc@example.com");
+        ArgumentCaptor<PetWeightLog> captor = ArgumentCaptor.forClass(PetWeightLog.class);
+        verify(petWeightLogRepository).save(captor.capture());
+        PetWeightLog existing = captor.getValue();
+        when(petWeightLogRepository.findByVisitUuid(model.uuid())).thenReturn(Optional.of(existing));
+        when(petWeightLogRepository.findFirstByPet_UuidOrderByRecordedAtDesc("pet-1"))
+                .thenReturn(Optional.of(existing));
+
+        visitService.saveChart(model.uuid(),
+                new VisitChartRequest(null, null, null, null, java.util.Map.of("weightKg", 5.2), null),
+                "doc@example.com");
+
+        verify(petWeightLogRepository, times(2)).save(captor.capture());
+        assertSame(existing, captor.getValue());
+        assertEquals(5.2, existing.getWeight());
+        assertEquals("5.2", pet.getWeight());
+    }
+
+    @Test
+    void correctingAnOlderVisitDoesNotReplaceANewerProfileWeight() {
+        when(visitDao.findByPetAndClinic("pet-1", 10L)).thenReturn(List.of());
+        VisitModel model = visitService.createPrescriptionFirst(request(false), "doc@example.com");
+        PetWeightLog existing = PetWeightLog.builder().pet(pet).visitUuid(model.uuid()).weight(4.5)
+                .recordedAt(LocalDateTime.now().minusHours(1)).build();
+        PetWeightLog newer = PetWeightLog.builder().pet(pet).weight(6.0)
+                .recordedAt(LocalDateTime.now()).build();
+        pet.setWeight("6.0");
+        when(petWeightLogRepository.findByVisitUuid(model.uuid())).thenReturn(Optional.of(existing));
+        when(petWeightLogRepository.findFirstByPet_UuidOrderByRecordedAtDesc("pet-1"))
+                .thenReturn(Optional.of(newer));
+
+        visitService.saveChart(model.uuid(),
+                new VisitChartRequest(null, null, null, null, java.util.Map.of("weightKg", 5.2), null),
+                "doc@example.com");
+
+        assertEquals(5.2, existing.getWeight());
+        assertEquals("6.0", pet.getWeight());
+    }
+
+    @Test
+    void invalidWeightIsRejectedWithoutSavingAWeightOrUpdatingThePet() {
+        when(visitDao.findByPetAndClinic("pet-1", 10L)).thenReturn(List.of());
+        chart = new VisitChartRequest("exam", "assessment", "medicine plan", null,
+                java.util.Map.of("weightKg", -1), null);
+
+        CustomException error = assertThrows(CustomException.class,
+                () -> visitService.createPrescriptionFirst(request(false), "doc@example.com"));
+
+        assertEquals(HttpStatus.BAD_REQUEST, error.getHttpStatus());
+        assertNull(pet.getWeight());
+        verify(petWeightLogRepository, never()).save(any(PetWeightLog.class));
     }
 
     @Test

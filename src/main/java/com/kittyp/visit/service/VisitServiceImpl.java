@@ -937,33 +937,38 @@ public class VisitServiceImpl implements VisitService {
             visit.setVitalsJson(writeJson(request.vitals()));
         }
         Visit saved = visitDao.save(visit);
-        syncPetWeightFromVitals(saved.getPet(), request.vitals());
+        syncPetWeightFromVitals(saved, request.vitals());
         return toModel(saved, true);
     }
 
-    /** Keep pet profile weight + parent weight trend in sync with chart vitals (all chart flows). */
-    private void syncPetWeightFromVitals(Pet pet, Map<String, Object> vitals) {
-        if (pet == null || vitals == null || vitals.get("weightKg") == null) {
+    private void syncPetWeightFromVitals(Visit visit, Map<String, Object> vitals) {
+        if (vitals == null || vitals.get("weightKg") == null) {
             return;
         }
-        pet.setWeight(vitals.get("weightKg").toString());
-        petsRepository.save(pet);
+        double weightKg;
         try {
-            double weightKg = Double.parseDouble(vitals.get("weightKg").toString());
-            boolean changed = petWeightLogRepository
-                    .findFirstByPet_UuidOrderByRecordedAtDesc(pet.getUuid())
-                    .map(latest -> latest.getWeight() == null || Double.compare(latest.getWeight(), weightKg) != 0)
-                    .orElse(true);
-            if (weightKg > 0 && changed) {
-                petWeightLogRepository.save(PetWeightLog.builder()
+            weightKg = Double.parseDouble(vitals.get("weightKg").toString());
+        } catch (NumberFormatException e) {
+            throw new CustomException("Weight must be a positive number in kg", HttpStatus.BAD_REQUEST);
+        }
+        if (!Double.isFinite(weightKg) || weightKg <= 0) {
+            throw new CustomException("Weight must be a positive number in kg", HttpStatus.BAD_REQUEST);
+        }
+
+        Pet pet = visit.getPet();
+        Optional<PetWeightLog> latest = petWeightLogRepository.findFirstByPet_UuidOrderByRecordedAtDesc(pet.getUuid());
+        PetWeightLog weightLog = petWeightLogRepository.findByVisitUuid(visit.getUuid())
+                .orElseGet(() -> PetWeightLog.builder()
                         .pet(pet)
-                        .weight(weightKg)
+                        .visitUuid(visit.getUuid())
                         .recordedAt(LocalDateTime.now())
                         .note("Recorded during visit")
                         .build());
-            }
-        } catch (NumberFormatException ignored) {
-            // Non-numeric weight stays in vitals only.
+        weightLog.setWeight(weightKg);
+        petWeightLogRepository.save(weightLog);
+        if (latest.isEmpty() || !weightLog.getRecordedAt().isBefore(latest.get().getRecordedAt())) {
+            pet.setWeight(Double.toString(weightKg));
+            petsRepository.save(pet);
         }
     }
 
