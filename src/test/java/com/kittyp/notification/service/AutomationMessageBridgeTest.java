@@ -140,4 +140,34 @@ class AutomationMessageBridgeTest {
         assertEquals(MessageStatus.SENT, message.getStatus());
         verify(messages, never()).save(message);
     }
+
+    @Test
+    void schedulingReactivatesCancelledAutomationForUpdatedSource() {
+        PracticeMessage message = new PracticeMessage();
+        message.setStatus(MessageStatus.CANCELLED);
+        message.setAttempts(2);
+        message.setFailureCode("OLD_FAILURE");
+        message.setProviderMessageId("old-provider-id");
+        when(messages.findByTenantTypeAndTenantIdAndIdempotencyKey(
+                MessageTenantType.CLINIC, 12L,
+                "AUTO:PET_VACCINE_SCHEDULE:VACCINE_SCHEDULE_7:ONE_DAY:EMAIL"))
+                .thenReturn(Optional.of(message));
+        when(settings.findByTenantTypeAndTenantId(MessageTenantType.CLINIC, 12L))
+                .thenReturn(Optional.empty());
+        java.time.LocalDateTime scheduledAt = java.time.LocalDateTime.now().plusDays(2);
+
+        bridge.schedule(MessageTenantType.CLINIC, 12L, "VACCINE_REMINDER",
+                "PET_VACCINE_SCHEDULE", "VACCINE_SCHEDULE_7", "ONE_DAY",
+                "Pat", "Milo", MessageChannel.EMAIL, "pat@example.com",
+                "Reminder", "Updated body", scheduledAt);
+
+        assertEquals(MessageStatus.SCHEDULED, message.getStatus());
+        assertEquals(scheduledAt, message.getScheduledAt());
+        assertEquals("Updated body", message.getMessageBodySnapshot());
+        assertEquals("pat@example.com", message.getRecipient());
+        assertEquals(0, message.getAttempts());
+        assertNull(message.getFailureCode());
+        assertNull(message.getProviderMessageId());
+        verify(messages).save(message);
+    }
 }

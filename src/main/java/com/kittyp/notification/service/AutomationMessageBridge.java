@@ -45,8 +45,7 @@ public class AutomationMessageBridge {
             PracticeMessage message = existing.get();
             if (message.getStatus() == MessageStatus.SENT
                     || message.getStatus() == MessageStatus.DELIVERED
-                    || message.getStatus() == MessageStatus.READ
-                    || message.getStatus() == MessageStatus.CANCELLED) return;
+                    || message.getStatus() == MessageStatus.READ) return;
             message.setScheduledAt(scheduledAt);
             message.setRecipient(recipient);
             message.setRecipientName(recipientName);
@@ -54,7 +53,15 @@ public class AutomationMessageBridge {
             message.setSubject(subject);
             message.setEmailBody(body);
             message.setMessageBodySnapshot(body);
-            if (message.getStatus() != MessageStatus.PAUSED) {
+            if (message.getStatus() == MessageStatus.CANCELLED) {
+                boolean paused = automationsPaused(tenantType, tenantId, automationId);
+                message.setStatus(paused ? MessageStatus.PAUSED
+                        : scheduledAt.isAfter(LocalDateTime.now()) ? MessageStatus.SCHEDULED : MessageStatus.QUEUED);
+                message.setAttempts(0);
+                message.setFailureCode(null);
+                message.setProviderMessageId(null);
+                message.setSentAt(null);
+            } else if (message.getStatus() != MessageStatus.PAUSED) {
                 message.setStatus(scheduledAt.isAfter(LocalDateTime.now())
                         ? MessageStatus.SCHEDULED : MessageStatus.QUEUED);
             }
@@ -89,6 +96,18 @@ public class AutomationMessageBridge {
         message.setReservedCredits(0);
         message.setFreeAllowanceReserved(false);
         messages.save(message);
+    }
+
+    private boolean automationsPaused(
+            MessageTenantType tenantType, Long tenantId, String automationId) {
+        boolean paused = settings.findByTenantTypeAndTenantId(tenantType, tenantId)
+                .map(settingsValue -> Boolean.TRUE.equals(settingsValue.getPaused()))
+                .orElse(false);
+        return paused || !automationEnabled(
+                settings.findByTenantTypeAndTenantId(tenantType, tenantId)
+                        .map(com.kittyp.notification.entity.MessageSettings::getAutomationsJson)
+                        .orElse("{}"),
+                automationId);
     }
 
     @Transactional

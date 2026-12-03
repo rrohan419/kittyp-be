@@ -290,6 +290,41 @@ class ClinicServiceImplVaccinesTest {
     }
 
     @Test
+    void updateDueVaccineReschedulesAutomationAfterCancellation() {
+        User admin = user(1L, EMAIL);
+        Clinic clinic = clinic(admin);
+        Pet pet = pet(clinic);
+        ClinicPetEnrollment enrollment = ClinicPetEnrollment.builder()
+                .clinic(clinic).pet(pet).clinicOwner(pet.getClinicOwner()).build();
+        enrollment.setIsActive(true);
+        VaccineMaster master = VaccineMaster.builder().name("Rabies").species("DOG").build();
+        master.setId(3L);
+        PetVaccineSchedule schedule = PetVaccineSchedule.builder()
+                .pet(pet).vaccine(master).dueDate(LocalDate.now().plusDays(5)).completed(false).build();
+        schedule.setId(15L);
+        schedule.setIsActive(true);
+        stubAccess(admin, clinic, pet);
+        when(petVaccineScheduleDao.findById(15L)).thenReturn(Optional.of(schedule));
+        when(vaccineMasterRepository.findById(3L)).thenReturn(Optional.of(master));
+        when(petVaccineScheduleDao.save(any(PetVaccineSchedule.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(clinicPetEnrollmentRepository.findByPet_IdAndIsActiveTrue(pet.getId()))
+                .thenReturn(List.of(enrollment));
+
+        clinicService.updateVaccine(
+                CLINIC_UUID, PET_UUID, 15L,
+                new UpdateVaccineRequest(3L, LocalDate.now().plusDays(3), false, null, null, false),
+                EMAIL);
+
+        verify(automationMessageBridge).cancelSource(
+                MessageTenantType.CLINIC, clinic.getId(), "PET_VACCINE_SCHEDULE", "VACCINE_SCHEDULE_15");
+        verify(automationMessageBridge, times(2)).schedule(
+                eq(MessageTenantType.CLINIC), eq(clinic.getId()), eq("VACCINE_REMINDER"),
+                eq("PET_VACCINE_SCHEDULE"), eq("VACCINE_SCHEDULE_15"), eq("SEVEN_DAY"),
+                any(), eq(pet.getName()), any(MessageChannel.class), any(),
+                eq("Pet vaccination reminder"), any(), eq(LocalDate.now().atStartOfDay()));
+    }
+
+    @Test
     void deleteVaccine_softDeletesAndCancelsReminders() {
         User admin = user(1L, EMAIL);
         Clinic clinic = clinic(admin);
