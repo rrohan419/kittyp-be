@@ -82,6 +82,7 @@ import com.kittyp.clinic.dto.ClinicDtos.StaffInvitePreview;
 import com.kittyp.clinic.dto.ClinicDtos.StaffInviteRequest;
 import com.kittyp.clinic.dto.ClinicDtos.StaffMemberModel;
 import com.kittyp.clinic.dto.ClinicDtos.VaccineScheduleModel;
+import com.kittyp.clinic.dto.ClinicDtos.UpdateVaccineRequest;
 import com.kittyp.clinic.entity.Clinic;
 import com.kittyp.clinic.entity.ClinicDoctor;
 import com.kittyp.clinic.entity.ClinicDoctorInvite;
@@ -3175,15 +3176,15 @@ public class ClinicServiceImpl implements ClinicService {
         Clinic clinic = access(clinicUuid, email);
         requireOperational(clinic);
         Pet pet = resolveAccessiblePet(clinic, petUuid, email).pet();
-        PetVaccineSchedule schedule = petVaccineScheduleDao.findById(scheduleId)
-                .orElseThrow(() -> new ResourceNotFoundException("vaccine schedule", "id", String.valueOf(scheduleId)));
-        if (schedule.getPet() == null || !pet.getUuid().equals(schedule.getPet().getUuid())) {
-            throw new CustomException("Vaccine schedule does not belong to this pet.", HttpStatus.NOT_FOUND);
-        }
+        PetVaccineSchedule schedule = requireActiveVaccineForPet(scheduleId, pet);
         schedule.setCompleted(true);
-        schedule.setCompletedDate(request != null && request.completedDate() != null
+        LocalDate completedDate = request != null && request.completedDate() != null
                 ? request.completedDate()
-                : LocalDate.now());
+                : LocalDate.now();
+        if (completedDate.isAfter(LocalDate.now())) {
+            throw new CustomException("Vaccine completion date cannot be in the future.", HttpStatus.BAD_REQUEST);
+        }
+        schedule.setCompletedDate(completedDate);
         if (request != null && request.certificateUrl() != null && !request.certificateUrl().isBlank()) {
             schedule.setCertificateUrl(request.certificateUrl().trim());
         }
@@ -3198,6 +3199,91 @@ public class ClinicServiceImpl implements ClinicService {
                     "PET_VACCINE_SCHEDULE", sourceUuid);
         }
         return vaccineModel(schedule);
+    }
+
+    @Override
+    @Transactional
+    public VaccineScheduleModel updateVaccine(String clinicUuid, String petUuid, Long scheduleId,
+            UpdateVaccineRequest request, String email) {
+        Clinic clinic = access(clinicUuid, email);
+        requireOperational(clinic);
+        Pet pet = resolveAccessiblePet(clinic, petUuid, email).pet();
+        PetVaccineSchedule schedule = requireActiveVaccineForPet(scheduleId, pet);
+        requireVaccineEditable(schedule);
+        VaccineMaster vaccine = vaccineMasterRepository.findById(request.vaccineMasterId())
+                .orElseThrow(() -> new ResourceNotFoundException("vaccine", "id",
+                        String.valueOf(request.vaccineMasterId())));
+        LocalDate completedDate = request.completedDate();
+        boolean completed = Boolean.TRUE.equals(request.completed());
+        if (completed && completedDate == null) {
+            completedDate = schedule.getCompletedDate() == null ? LocalDate.now() : schedule.getCompletedDate();
+        }
+        if (completedDate != null && completedDate.isAfter(LocalDate.now())) {
+            throw new CustomException("Vaccine completion date cannot be in the future.", HttpStatus.BAD_REQUEST);
+        }
+
+        cancelVaccineAutomation(clinic, schedule);
+        schedule.setVaccine(vaccine);
+        schedule.setDueDate(request.dueDate());
+        schedule.setCompleted(completed);
+        schedule.setCompletedDate(completed ? completedDate : null);
+        if (Boolean.TRUE.equals(request.removeCertificate()) || !completed) {
+            schedule.setCertificateUrl(null);
+        } else if (request.certificateUrl() != null && !request.certificateUrl().isBlank()) {
+            schedule.setCertificateUrl(request.certificateUrl().trim());
+        }
+        schedule = petVaccineScheduleDao.save(schedule);
+        if (!completed) {
+            scheduleVaccineAutomation(clinic, pet, schedule, vaccine);
+        }
+        return vaccineModel(schedule);
+    }
+
+    @Override
+    @Transactional
+    public void deleteVaccine(String clinicUuid, String petUuid, Long scheduleId, String email) {
+        Clinic clinic = access(clinicUuid, email);
+        requireOperational(clinic);
+        Pet pet = resolveAccessiblePet(clinic, petUuid, email).pet();
+        PetVaccineSchedule schedule = requireActiveVaccineForPet(scheduleId, pet);
+        requireVaccineEditable(schedule);
+        cancelVaccineAutomation(clinic, schedule);
+        schedule.setIsActive(false);
+        petVaccineScheduleDao.save(schedule);
+    }
+
+    private PetVaccineSchedule requireActiveVaccineForPet(Long scheduleId, Pet pet) {
+        PetVaccineSchedule schedule = petVaccineScheduleDao.findById(scheduleId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "vaccine schedule", "id", String.valueOf(scheduleId)));
+        if (!Boolean.TRUE.equals(schedule.getIsActive())
+                || schedule.getPet() == null
+                || !pet.getUuid().equals(schedule.getPet().getUuid())) {
+            throw new CustomException("Vaccine schedule does not belong to this pet.", HttpStatus.NOT_FOUND);
+        }
+        return schedule;
+    }
+
+    private void requireVaccineEditable(PetVaccineSchedule schedule) {
+        if (Boolean.TRUE.equals(schedule.getCompleted())) {
+            throw new CustomException(
+                    "A vaccine that has been marked given cannot be edited or deleted.",
+                    HttpStatus.CONFLICT);
+        }
+    }
+
+    private void cancelVaccineAutomation(Clinic clinic, PetVaccineSchedule schedule) {
+        String sourceUuid = "VACCINE_SCHEDULE_" + schedule.getId();
+        MessageTenant tenant = messagingTenant(clinic);
+        if (tenant == null) {
+            return;
+        }
+        automationMessageBridge.cancelSource(
+                tenant.type(), tenant.id(), "PET_VACCINE_SCHEDULE", sourceUuid);
+        if (tenant.type() == MessageTenantType.DOCTOR) {
+            automationMessageBridge.cancelSource(
+                    MessageTenantType.CLINIC, clinic.getId(), "PET_VACCINE_SCHEDULE", sourceUuid);
+        }
     }
 
     private MessageTenant messagingTenant(Clinic clinic) {
@@ -3725,7 +3811,8 @@ public class ClinicServiceImpl implements ClinicService {
     }
 
     private VaccineScheduleModel vaccineModel(PetVaccineSchedule schedule) {
-        return new VaccineScheduleModel(schedule.getId(), schedule.getVaccine().getName(), schedule.getDueDate(),
+        return new VaccineScheduleModel(schedule.getId(), schedule.getVaccine().getId(),
+                schedule.getVaccine().getName(), schedule.getDueDate(),
                 schedule.getCompleted(), schedule.getCompletedDate(), schedule.getCertificateUrl());
     }
 

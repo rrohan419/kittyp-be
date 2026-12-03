@@ -7,6 +7,7 @@ import java.util.Map;
 import com.kittyp.clinic.dto.ClinicDtos.AddVaccineDueRequest;
 import com.kittyp.clinic.dto.ClinicDtos.ClinicalRecordRequest;
 import com.kittyp.clinic.dto.ClinicDtos.MarkVaccineGivenRequest;
+import com.kittyp.clinic.dto.ClinicDtos.UpdateVaccineRequest;
 import com.kittyp.clinic.dto.ClinicDtos.VaccineCatalogModel;
 import com.kittyp.clinic.dto.ClinicDtos.VaccineScheduleModel;
 import com.kittyp.clinic.dto.ClinicDtos.AddOwnerPetRequest;
@@ -230,6 +231,11 @@ public interface ClinicService {
 
         VaccineScheduleModel markVaccineGiven(String clinicUuid, String petUuid, Long scheduleId,
                         MarkVaccineGivenRequest request, String email);
+
+        VaccineScheduleModel updateVaccine(String clinicUuid, String petUuid, Long scheduleId,
+                        UpdateVaccineRequest request, String email);
+
+        void deleteVaccine(String clinicUuid, String petUuid, Long scheduleId, String email);
 
         ClinicModel switchClinic(String clinicUuid, String email);
 

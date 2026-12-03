@@ -1,6 +1,7 @@
 package com.kittyp.clinic.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -25,7 +26,9 @@ import com.kittyp.clinic.dao.ClinicDao;
 import com.kittyp.clinic.dao.ClinicStaffDao;
 import com.kittyp.clinic.dto.ClinicDtos.AddVaccineDueRequest;
 import com.kittyp.clinic.dto.ClinicDtos.MarkVaccineGivenRequest;
+import com.kittyp.clinic.dto.ClinicDtos.UpdateVaccineRequest;
 import com.kittyp.clinic.dto.ClinicDtos.VaccineScheduleModel;
+import com.kittyp.common.exception.CustomException;
 import com.kittyp.clinic.entity.Clinic;
 import com.kittyp.clinic.entity.ClinicPetOwner;
 import com.kittyp.clinic.enums.ClinicStatus;
@@ -251,6 +254,86 @@ class ClinicServiceImplVaccinesTest {
         clinicService.markVaccineGiven(CLINIC_UUID, PET_UUID, 11L,
                 new MarkVaccineGivenRequest(LocalDate.of(2026, 8, 20), null), EMAIL);
 
+        verify(automationMessageBridge, never()).cancelSource(any(), any(), any(), any());
+    }
+
+    @Test
+    void updateVaccine_changesScheduleAndCompletedStatus() {
+        User admin = user(1L, EMAIL);
+        Clinic clinic = clinic(admin);
+        Pet pet = pet(clinic);
+        VaccineMaster oldMaster = VaccineMaster.builder().name("Rabies").species("DOG").build();
+        oldMaster.setId(3L);
+        VaccineMaster newMaster = VaccineMaster.builder().name("DHPP").species("DOG").build();
+        newMaster.setId(4L);
+        PetVaccineSchedule schedule = PetVaccineSchedule.builder()
+                .pet(pet).vaccine(oldMaster).dueDate(LocalDate.of(2026, 1, 1)).completed(false).build();
+        schedule.setId(11L);
+        schedule.setIsActive(true);
+        stubAccess(admin, clinic, pet);
+        when(petVaccineScheduleDao.findById(11L)).thenReturn(Optional.of(schedule));
+        when(vaccineMasterRepository.findById(4L)).thenReturn(Optional.of(newMaster));
+        when(petVaccineScheduleDao.save(any(PetVaccineSchedule.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        VaccineScheduleModel model = clinicService.updateVaccine(
+                CLINIC_UUID, PET_UUID, 11L,
+                new UpdateVaccineRequest(4L, LocalDate.of(2026, 2, 1), true,
+                        LocalDate.of(2026, 2, 2), "https://s3.example/dhpp.pdf", false),
+                EMAIL);
+
+        assertEquals(4L, model.vaccineMasterId());
+        assertEquals("DHPP", model.vaccineName());
+        assertTrue(model.completed());
+        assertEquals(LocalDate.of(2026, 2, 2), model.completedDate());
+        verify(automationMessageBridge).cancelSource(
+                MessageTenantType.CLINIC, clinic.getId(), "PET_VACCINE_SCHEDULE", "VACCINE_SCHEDULE_11");
+    }
+
+    @Test
+    void deleteVaccine_softDeletesAndCancelsReminders() {
+        User admin = user(1L, EMAIL);
+        Clinic clinic = clinic(admin);
+        Pet pet = pet(clinic);
+        VaccineMaster master = VaccineMaster.builder().name("Rabies").species("DOG").build();
+        PetVaccineSchedule schedule = PetVaccineSchedule.builder()
+                .pet(pet).vaccine(master).dueDate(LocalDate.now().plusDays(2)).completed(false).build();
+        schedule.setId(12L);
+        schedule.setIsActive(true);
+        stubAccess(admin, clinic, pet);
+        when(petVaccineScheduleDao.findById(12L)).thenReturn(Optional.of(schedule));
+        when(petVaccineScheduleDao.save(any(PetVaccineSchedule.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        clinicService.deleteVaccine(CLINIC_UUID, PET_UUID, 12L, EMAIL);
+
+        assertEquals(false, schedule.getIsActive());
+        verify(automationMessageBridge).cancelSource(
+                MessageTenantType.CLINIC, clinic.getId(), "PET_VACCINE_SCHEDULE", "VACCINE_SCHEDULE_12");
+    }
+
+    @Test
+    void givenVaccineCannotBeEditedOrDeleted() {
+        User admin = user(1L, EMAIL);
+        Clinic clinic = clinic(admin);
+        Pet pet = pet(clinic);
+        VaccineMaster master = VaccineMaster.builder().name("Rabies").species("DOG").build();
+        PetVaccineSchedule schedule = PetVaccineSchedule.builder()
+                .pet(pet).vaccine(master).dueDate(LocalDate.now().minusDays(10)).completed(true)
+                .completedDate(LocalDate.now().minusDays(1)).build();
+        schedule.setId(13L);
+        schedule.setIsActive(true);
+        stubAccess(admin, clinic, pet);
+        when(petVaccineScheduleDao.findById(13L)).thenReturn(Optional.of(schedule));
+
+        UpdateVaccineRequest request = new UpdateVaccineRequest(
+                3L, LocalDate.now(), true, LocalDate.now(), null, false);
+        CustomException editError = assertThrows(CustomException.class,
+                () -> clinicService.updateVaccine(CLINIC_UUID, PET_UUID, 13L, request, EMAIL));
+        CustomException deleteError = assertThrows(CustomException.class,
+                () -> clinicService.deleteVaccine(CLINIC_UUID, PET_UUID, 13L, EMAIL));
+
+        assertEquals("A vaccine that has been marked given cannot be edited or deleted.", editError.getMessage());
+        assertEquals("A vaccine that has been marked given cannot be edited or deleted.", deleteError.getMessage());
+        verify(petVaccineScheduleDao, never()).save(any());
         verify(automationMessageBridge, never()).cancelSource(any(), any(), any(), any());
     }
 
