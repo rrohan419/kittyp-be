@@ -14,7 +14,7 @@ import com.kittyp.common.exception.CustomException;
  */
 public final class ClinicalObjectKeys {
 
-    public static final Set<String> KINDS = Set.of("labs", "vaccines", "surgeries");
+    public static final Set<String> KINDS = Set.of("labs", "vaccines", "surgeries", "prescriptions");
 
     private ClinicalObjectKeys() {
     }
@@ -22,7 +22,7 @@ public final class ClinicalObjectKeys {
     public static String normalizeKind(String kind) {
         String normalized = kind == null ? "" : kind.trim().toLowerCase(Locale.ROOT);
         if (!KINDS.contains(normalized)) {
-            throw new CustomException("kind must be labs, vaccines, or surgeries", HttpStatus.BAD_REQUEST);
+            throw new CustomException("kind must be labs, vaccines, surgeries, or prescriptions", HttpStatus.BAD_REQUEST);
         }
         return normalized;
     }

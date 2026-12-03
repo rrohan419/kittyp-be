@@ -140,6 +140,7 @@ public class VisitServiceImpl implements VisitService {
     private final ClinicPetParentSignupInviteService clinicPetParentSignupInviteService;
     private final ZeptoMailService zeptoMailService;
     private final PetWeightLogRepository petWeightLogRepository;
+    private final VisitPrescriptionPhotoService prescriptionPhotoService;
 
     @Value("${app.frontend.base-url:https://kittyp.in}")
     private String frontendBaseUrl;
@@ -193,7 +194,8 @@ public class VisitServiceImpl implements VisitService {
     @Override
     @Transactional
     public VisitModel createPrescriptionFirst(PrescriptionFirstRequest request, String email) {
-        if (request.chart() == null || request.chart().plan() == null || request.chart().plan().isBlank()) {
+        if (request.chart() == null || (!request.prescriptionPhotoPending()
+                && (request.chart().plan() == null || request.chart().plan().isBlank()))) {
             throw new CustomException("Add a prescription before saving", HttpStatus.BAD_REQUEST);
         }
         validateTemperatureVitals(request.chart().vitals());
@@ -1038,6 +1040,12 @@ public class VisitServiceImpl implements VisitService {
         }
         applyStatusTransition(visit, VisitStatus.CHECKED_IN);
         return toModel(visitDao.save(visit), true);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public VisitModel getDoctorVisit(String visitUuid, String email) {
+        return toModel(requireDoctorOwnedVisit(visitUuid, email), true);
     }
 
     @Override
@@ -2002,7 +2010,8 @@ public class VisitServiceImpl implements VisitService {
                 visit.getInvoiceUuid(),
                 visit.getHealthEventUuid(),
                 parentRating,
-                visit.getBooking() == null ? null : visit.getBooking().getUuid());
+                visit.getBooking() == null ? null : visit.getBooking().getUuid(),
+                prescriptionPhotoService.listForVisit(visit));
     }
 
     private String buildPublicSummary(Visit visit) {

@@ -21,17 +21,17 @@ public class PetVaccineScheduleDaoImpl implements PetVaccineScheduleDao {
 
     @Override
     public List<PetVaccineSchedule> findByPetUuid(String petUuid) {
-        return petVaccineScheduleRepository.findByPet_Uuid(petUuid);
+        return petVaccineScheduleRepository.findByPet_UuidAndIsActiveTrue(petUuid);
     }
 
     @Override
     public List<PetVaccineSchedule> findDueOnOrBefore(LocalDate date) {
-        return petVaccineScheduleRepository.findByCompletedFalseAndDueDateLessThanEqual(date);
+        return petVaccineScheduleRepository.findByCompletedFalseAndDueDateLessThanEqualAndIsActiveTrue(date);
     }
 
     @Override
     public Page<PetVaccineSchedule> findDueOnOrBefore(LocalDate date, Pageable pageable) {
-        return petVaccineScheduleRepository.findPageByCompletedFalseAndDueDateLessThanEqual(date, pageable);
+        return petVaccineScheduleRepository.findPageByCompletedFalseAndDueDateLessThanEqualAndIsActiveTrue(date, pageable);
     }
 
     @Override

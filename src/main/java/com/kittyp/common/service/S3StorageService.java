@@ -204,6 +204,26 @@ public class S3StorageService {
         return uploadedKeys;
     }
 
+    public String uploadUserObject(String key, byte[] data, String contentType) {
+        try {
+            s3Client.putObject(PutObjectRequest.builder()
+                    .bucket(userBucket)
+                    .key(key)
+                    .contentType(contentType)
+                    .build(), RequestBody.fromBytes(data));
+            return key;
+        } catch (Exception e) {
+            throw new CustomException("Failed to upload file to S3", HttpStatus.INTERNAL_SERVER_ERROR, e);
+        }
+    }
+
+    public URL presignedUserObjectUrl(String key, Duration ttl) {
+        PresignedGetObjectRequest request = s3Presigner.presignGetObject(builder -> builder
+                .signatureDuration(ttl)
+                .getObjectRequest(get -> get.bucket(userBucket).key(key)));
+        return request.url();
+    }
+
     public String getPublicUrl(String key) {
         return "https://" + userBucket + ".s3.amazonaws.com/" + key;
     }

@@ -177,11 +177,11 @@ public final class ClinicDtos {
                 }
         }
 
-        public record VaccineScheduleModel(Long id, String vaccineName, LocalDate dueDate, Boolean completed,
+        public record VaccineScheduleModel(Long id, Long vaccineMasterId, String vaccineName, LocalDate dueDate, Boolean completed,
                         LocalDate completedDate, String certificateUrl) {
                 public VaccineScheduleModel(Long id, String vaccineName, LocalDate dueDate, Boolean completed,
                                 LocalDate completedDate) {
-                        this(id, vaccineName, dueDate, completed, completedDate, null);
+                        this(id, null, vaccineName, dueDate, completed, completedDate, null);
                 }
         }
 
@@ -192,6 +192,15 @@ public final class ClinicDtos {
         }
 
         public record MarkVaccineGivenRequest(LocalDate completedDate, String certificateUrl) {
+        }
+
+        public record UpdateVaccineRequest(
+                        @NotNull Long vaccineMasterId,
+                        @NotNull LocalDate dueDate,
+                        Boolean completed,
+                        LocalDate completedDate,
+                        String certificateUrl,
+                        Boolean removeCertificate) {
         }
 
         public record HealthEventModel(String uuid, String type, String title, String description, LocalDate date,

@@ -16,11 +16,11 @@ import jakarta.persistence.LockModeType;
 
 public interface PetVaccineScheduleRepository extends JpaRepository<PetVaccineSchedule, Long> {
 
-    List<PetVaccineSchedule> findByPet_Uuid(String petUuid);
+    List<PetVaccineSchedule> findByPet_UuidAndIsActiveTrue(String petUuid);
 
-    List<PetVaccineSchedule> findByCompletedFalseAndDueDateLessThanEqual(LocalDate dueDate);
+    List<PetVaccineSchedule> findByCompletedFalseAndDueDateLessThanEqualAndIsActiveTrue(LocalDate dueDate);
 
-    Page<PetVaccineSchedule> findPageByCompletedFalseAndDueDateLessThanEqual(LocalDate dueDate, Pageable pageable);
+    Page<PetVaccineSchedule> findPageByCompletedFalseAndDueDateLessThanEqualAndIsActiveTrue(LocalDate dueDate, Pageable pageable);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""

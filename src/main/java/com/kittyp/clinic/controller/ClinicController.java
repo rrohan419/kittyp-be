@@ -9,6 +9,8 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -22,6 +24,7 @@ import com.kittyp.clinic.dto.ClinicContactOtpSendRequest;
 import com.kittyp.clinic.dto.ClinicDtos.ClinicalRecordRequest;
 import com.kittyp.clinic.dto.ClinicDtos.HealthEventModel;
 import com.kittyp.clinic.dto.ClinicDtos.MarkVaccineGivenRequest;
+import com.kittyp.clinic.dto.ClinicDtos.UpdateVaccineRequest;
 import com.kittyp.clinic.dto.ClinicDtos.VaccineCatalogModel;
 import com.kittyp.clinic.dto.ClinicDtos.VaccineScheduleModel;
 import com.kittyp.clinic.dto.ClinicDtos.AddOwnerPetRequest;
@@ -557,6 +560,26 @@ public class ClinicController {
             @RequestBody(required = false) MarkVaccineGivenRequest request) {
         return success(clinicService.markVaccineGiven(uuid, petUuid, scheduleId,
                 request == null ? new MarkVaccineGivenRequest(null, null) : request, email()));
+    }
+
+    @PutMapping(ApiUrl.CLINIC_PET_VACCINE)
+    @PreAuthorize(CLINIC_ACCESS)
+    public ResponseEntity<SuccessResponse<VaccineScheduleModel>> updateVaccine(
+            @PathVariable String uuid,
+            @PathVariable String petUuid,
+            @PathVariable Long scheduleId,
+            @RequestBody @Valid UpdateVaccineRequest request) {
+        return success(clinicService.updateVaccine(uuid, petUuid, scheduleId, request, email()));
+    }
+
+    @DeleteMapping(ApiUrl.CLINIC_PET_VACCINE)
+    @PreAuthorize(CLINIC_ACCESS)
+    public ResponseEntity<SuccessResponse<String>> deleteVaccine(
+            @PathVariable String uuid,
+            @PathVariable String petUuid,
+            @PathVariable Long scheduleId) {
+        clinicService.deleteVaccine(uuid, petUuid, scheduleId, email());
+        return success("Vaccine schedule deleted");
     }
 
     @PostMapping(ApiUrl.CLINIC_SHUTDOWN)

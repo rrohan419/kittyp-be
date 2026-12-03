@@ -122,6 +122,30 @@ class ImageUploadSanitizerTest {
 	}
 
 	@Test
+	void prescriptionCompressionResizesAndReturnsJpegMetadata() throws Exception {
+		byte[] png = writeImage("png", 4000, 1000);
+
+		ImageUploadSanitizer.PrescriptionImage out =
+				sanitizer.compressPrescription("iphone-prescription.png", png, "image/png");
+
+		assertTrue(out.width() <= 2800);
+		assertEquals(700, out.height());
+		assertTrue(out.fileName().endsWith(".jpg"));
+		assertTrue(startsWithJpeg(out.data()));
+		assertTrue(out.data().length <= 700 * 1024);
+	}
+
+	@Test
+	void prescriptionCompressionRejectsPdf() {
+		byte[] pdf = "%PDF-1.7\n%%EOF\n".getBytes(StandardCharsets.US_ASCII);
+
+		CustomException ex = assertThrows(CustomException.class,
+				() -> sanitizer.compressPrescription("prescription.pdf", pdf, "application/pdf"));
+
+		assertEquals("Prescription photos must be images", ex.getMessage());
+	}
+
+	@Test
 	void pdfWithUtf8BomIsAccepted() {
 		byte[] body = "%PDF-1.7\n%%EOF\n".getBytes(StandardCharsets.US_ASCII);
 		byte[] pdf = new byte[3 + body.length];

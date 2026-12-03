@@ -54,6 +54,9 @@ class VisitServiceImplAvailabilityTest {
 	@Mock
 	private DoctorProfileDao doctorProfileDao;
 
+	@Mock
+	private VisitPrescriptionPhotoService prescriptionPhotoService;
+
 	@InjectMocks
 	private VisitServiceImpl visitService;
 

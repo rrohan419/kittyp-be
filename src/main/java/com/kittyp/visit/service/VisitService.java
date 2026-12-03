@@ -67,6 +67,8 @@ public interface VisitService {
     /** Doctor sends patient back to reception (CHECKED_IN) without completing. */
     VisitModel returnToReception(String visitUuid, String email);
 
+    VisitModel getDoctorVisit(String visitUuid, String email);
+
     List<VisitModel> listParentPetVisits(String petUuid, String email);
 
     /** All clinic visits across pets owned/linked to this parent. */

@@ -100,6 +100,9 @@ class VisitServiceImplPrescriptionFirstTest {
     @Mock
     private com.kittyp.user.repository.PetWeightLogRepository petWeightLogRepository;
 
+    @Mock
+    private VisitPrescriptionPhotoService prescriptionPhotoService;
+
     @InjectMocks
     private VisitServiceImpl visitService;
 
@@ -167,6 +170,21 @@ class VisitServiceImplPrescriptionFirstTest {
         assertEquals("pet-1", model.petUuid());
         assertEquals("4.5", pet.getWeight());
         verify(petWeightLogRepository).save(any(com.kittyp.user.entity.PetWeightLog.class));
+    }
+
+    @Test
+    void allowsPhotoOnlyPrescriptionWhenPhotoUploadWillFollow() {
+        when(visitDao.findByPetAndClinic("pet-1", 10L)).thenReturn(List.of());
+        VisitChartRequest photoOnlyChart = new VisitChartRequest(
+                "exam", "assessment", null, null, java.util.Map.of("weightKg", 4.5), null);
+        PrescriptionFirstRequest photoRequest = new PrescriptionFirstRequest(
+                "clinic-1", "pet-1", null, null, "checkup", VisitUrgency.ROUTINE,
+                false, true, photoOnlyChart);
+
+        VisitModel model = visitService.createPrescriptionFirst(photoRequest, "doc@example.com");
+
+        assertEquals(VisitStatus.IN_PROGRESS, model.status());
+        assertEquals(null, model.chart().plan());
     }
 
     @Test

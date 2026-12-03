@@ -69,6 +69,9 @@ class VisitServiceImplUpdateScheduledBookingTest {
 	@Mock
 	private JitsiMeetService jitsiMeetService;
 
+	@Mock
+	private VisitPrescriptionPhotoService prescriptionPhotoService;
+
 	@InjectMocks
 	private VisitServiceImpl visitService;
 
