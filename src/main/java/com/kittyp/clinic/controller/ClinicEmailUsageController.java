@@ -41,7 +41,7 @@ public class ClinicEmailUsageController {
             @RequestParam(defaultValue = "0") int pageNumber,
             @RequestParam(defaultValue = "20") int pageSize) {
         String email = SecurityContextHolder.getContext().getAuthentication().getName();
-        clinicService.requireClinicManager(uuid, email);
+        clinicService.requireMessagingAccess(uuid, email);
         Clinic clinic = clinicRepository.findByUuid(uuid);
         if (clinic == null) {
             throw new CustomException("Clinic not found", HttpStatus.NOT_FOUND);
