@@ -179,15 +179,40 @@ public class PetReminderService {
     private int processVaccineReminders(LocalDate today) {
         int sent = 0;
         for (PetVaccineSchedule schedule : petVaccineScheduleRepository.findPendingReminders(today, today.plusDays(7))) {
+            Pet pet = schedule.getPet();
+            if (pet == null) {
+                log.warn("Vaccine schedule {} has no pet; reminder not sent", schedule.getId());
+                continue;
+            }
+            ClinicPetEnrollment enrollment;
+            if (schedule.getClinic() != null) {
+                enrollment = clinicPetEnrollmentRepository
+                        .findByClinic_IdAndPet_IdAndIsActiveTrue(schedule.getClinic().getId(), pet.getId())
+                        .orElse(null);
+                if (enrollment == null || enrollment.getClinicOwner() == null) {
+                    log.warn("Vaccine schedule {} has no active owner enrollment for its clinic; reminder not sent",
+                            schedule.getId());
+                    continue;
+                }
+            } else {
+                List<ClinicPetEnrollment> enrollments =
+                        clinicPetEnrollmentRepository.findByPet_IdAndIsActiveTrue(pet.getId());
+                if (enrollments.size() > 1) {
+                    log.warn("Legacy vaccine schedule {} has an ambiguous originating clinic; reminder not sent",
+                            schedule.getId());
+                    continue;
+                }
+                enrollment = enrollments.isEmpty() ? null : enrollments.get(0);
+            }
             long daysLeft = ChronoUnit.DAYS.between(today, schedule.getDueDate());
-            ensureVaccineAutomation(schedule, today, daysLeft);
+            ensureVaccineAutomation(schedule, enrollment, today, daysLeft);
             boolean oneDay = daysLeft <= 1;
             if (oneDay ? schedule.getOneDaySentAt() != null : schedule.getSevenDaySentAt() != null) {
                 continue;
             }
             try {
                 String stage = oneDay ? "ONE_DAY" : "SEVEN_DAY";
-                if (!dispatchVaccineSchedule(schedule, daysLeft, stage)) {
+                if (!dispatchVaccineSchedule(schedule, enrollment, daysLeft, stage)) {
                     continue;
                 }
                 if (oneDay) {
@@ -205,22 +230,23 @@ public class PetReminderService {
         return sent;
     }
 
-    private void ensureVaccineAutomation(PetVaccineSchedule schedule, LocalDate today, long daysLeft) {
+    private void ensureVaccineAutomation(PetVaccineSchedule schedule, ClinicPetEnrollment enrollment,
+            LocalDate today, long daysLeft) {
         Pet pet = schedule.getPet();
         if (pet == null || schedule.getVaccine() == null || pet.getUuid() == null) return;
-        List<ClinicPetEnrollment> enrollments = clinicPetEnrollmentRepository.findByPet_IdAndIsActiveTrue(pet.getId());
-        ClinicPetEnrollment enrollment = enrollments.size() == 1 ? enrollments.get(0) : null;
-        Clinic clinic = enrollment == null ? null : enrollment.getClinic();
+        Clinic clinic = schedule.getClinic() != null ? schedule.getClinic()
+                : enrollment == null ? null : enrollment.getClinic();
         MessageTenant tenant = automationTenant(clinic);
         if (tenant == null) return;
-        User user = userDao.findOptionalByPetUuid(pet.getUuid()).orElse(null);
         ClinicPetOwner owner = enrollment == null ? null : enrollment.getClinicOwner();
+        User user = schedule.getClinic() != null
+                ? owner == null ? null : owner.getLinkedUser()
+                : userDao.findOptionalByPetUuid(pet.getUuid()).orElse(null);
         if (user == null && owner == null) return;
         String recipientName = user != null ? user.getFirstName() : owner.getFirstName();
-        String email = user != null ? user.getEmail() : owner.getEmail();
-        String phone = user != null
-                ? preferredPhone(user.getWhatsappNumber(), user.getPhoneNumber())
-                : preferredPhone(owner.getWhatsappNumber(), owner.getPhone());
+        String email = user != null && user.getEmail() != null && !user.getEmail().isBlank()
+                ? user.getEmail() : owner == null ? null : owner.getEmail();
+        String phone = vaccineReminderPhone(user, owner);
         String petName = pet.getName() == null || pet.getName().isBlank() ? "your pet" : pet.getName();
         String vaccineName = schedule.getVaccine().getName() == null
                 ? "vaccination" : schedule.getVaccine().getName();
@@ -244,37 +270,38 @@ public class PetReminderService {
             LocalDate today, String stage) {
         if (scheduledAt.toLocalDate().isBefore(today)) return;
         if (email != null && !email.isBlank()) {
-            automationMessageBridge.schedule(tenant.type(), tenant.id(), "VACCINE_REMINDER",
+            automationMessageBridge.ensureScheduled(tenant.type(), tenant.id(), "VACCINE_REMINDER",
                     "PET_VACCINE_SCHEDULE", sourceUuid, stage, recipientName, petName,
                     MessageChannel.EMAIL, email, "Pet vaccination reminder", body, scheduledAt);
         }
         if (phone != null && !phone.isBlank()) {
-            automationMessageBridge.schedule(tenant.type(), tenant.id(), "VACCINE_REMINDER",
+            automationMessageBridge.ensureScheduled(tenant.type(), tenant.id(), "VACCINE_REMINDER",
                     "PET_VACCINE_SCHEDULE", sourceUuid, stage, recipientName, petName,
                     MessageChannel.WHATSAPP, phone, "Pet vaccination reminder", body, scheduledAt);
         }
     }
 
-    private boolean dispatchVaccineSchedule(PetVaccineSchedule schedule, long daysLeft, String stage) {
+    private boolean dispatchVaccineSchedule(PetVaccineSchedule schedule, ClinicPetEnrollment enrollment,
+            long daysLeft, String stage) {
         Pet pet = schedule.getPet();
         if (pet == null || schedule.getVaccine() == null || pet.getUuid() == null) {
             log.warn("Vaccine schedule {} has no pet or vaccine; reminder not sent", schedule.getId());
             return false;
         }
-        User user = userDao.findOptionalByPetUuid(pet.getUuid()).orElse(null);
-        List<ClinicPetEnrollment> enrollments = clinicPetEnrollmentRepository.findByPet_IdAndIsActiveTrue(pet.getId());
-        ClinicPetEnrollment enrollment = enrollments.size() == 1 ? enrollments.get(0) : null;
         ClinicPetOwner owner = enrollment == null ? null : enrollment.getClinicOwner();
+        User user = schedule.getClinic() != null
+                ? owner == null ? null : owner.getLinkedUser()
+                : userDao.findOptionalByPetUuid(pet.getUuid()).orElse(null);
         if (user == null && owner == null) {
             log.warn("Vaccine schedule {} has no unambiguous owner; reminder not sent", schedule.getId());
             return false;
         }
-        String email = user != null ? user.getEmail() : owner.getEmail();
-        String phone = user != null
-                ? preferredPhone(user.getWhatsappNumber(), user.getPhoneNumber())
-                : owner.getPhone();
+        String email = user != null && user.getEmail() != null && !user.getEmail().isBlank()
+                ? user.getEmail() : owner == null ? null : owner.getEmail();
+        String phone = vaccineReminderPhone(user, owner);
         String name = user != null ? user.getFirstName() : owner.getFirstName();
-        Clinic clinic = enrollment == null ? null : enrollment.getClinic();
+        Clinic clinic = schedule.getClinic() != null ? schedule.getClinic()
+                : enrollment == null ? null : enrollment.getClinic();
         String petName = pet.getName() == null || pet.getName().isBlank() ? "your pet" : pet.getName();
         String vaccineName = schedule.getVaccine().getName();
         if (vaccineName == null || vaccineName.isBlank()) {
@@ -289,6 +316,7 @@ public class PetReminderService {
         MessageTenantType tenantType = tenant == null ? null : tenant.type();
         Long tenantId = tenant == null ? null : tenant.id();
         boolean attempted = false;
+        boolean emailFailed = false;
         if (user != null && email != null && !email.isBlank()) {
             attempted = userService.sendPushNotification(email, title, message);
         }
@@ -296,10 +324,20 @@ public class PetReminderService {
             if (tenantId == null || automationMessageBridge.canDispatch(
                     tenantType, tenantId, "PET_VACCINE_SCHEDULE", sourceUuid, stage, MessageChannel.EMAIL)) {
                 try {
-                    attempted |= sendReminderEmail(true, email, name, petName, clinic, vaccineName, title, message,
+                    boolean emailSent = sendReminderEmail(true, email, name, petName, clinic, vaccineName, title, message,
                             schedule.getDueDate().atStartOfDay(), tenantId != null);
-                    if (tenantId != null) automationMessageBridge.markSent(
-                            tenantType, tenantId, "PET_VACCINE_SCHEDULE", sourceUuid, stage, MessageChannel.EMAIL, null);
+                    attempted |= emailSent;
+                    if (emailSent && tenantId != null) {
+                        automationMessageBridge.markSent(
+                                tenantType, tenantId, "PET_VACCINE_SCHEDULE", sourceUuid, stage, MessageChannel.EMAIL, null);
+                    } else if (!emailSent) {
+                        log.warn("Vaccine schedule {} email reminder failed", schedule.getId());
+                        if (tenantId != null) {
+                            emailFailed = true;
+                            automationMessageBridge.markFailed(tenantType, tenantId, "PET_VACCINE_SCHEDULE",
+                                    sourceUuid, stage, MessageChannel.EMAIL, "EMAIL_FAILED");
+                        }
+                    }
                 } catch (Exception e) {
                     if (tenantId != null) automationMessageBridge.markFailed(
                             tenantType, tenantId, "PET_VACCINE_SCHEDULE", sourceUuid, stage, MessageChannel.EMAIL, "EMAIL_FAILED");
@@ -334,7 +372,7 @@ public class PetReminderService {
         if (!attempted) {
             log.warn("Vaccine schedule {} has no available reminder contact or channel", schedule.getId());
         }
-        return attempted;
+        return attempted && !emailFailed;
     }
 
     private void dispatch(PetReminder reminder, String whenLabel, String stage) throws Exception {
@@ -461,8 +499,15 @@ public class PetReminderService {
         if (pet == null) {
             return null;
         }
+
         List<ClinicPetEnrollment> enrollments = clinicPetEnrollmentRepository.findByPet_IdAndIsActiveTrue(pet.getId());
         return enrollments.size() == 1 ? enrollments.get(0).getClinic() : null;
+    }
+
+    private String vaccineReminderPhone(User user, ClinicPetOwner owner) {
+        String phone = user == null ? null : preferredPhone(user.getWhatsappNumber(), user.getPhoneNumber());
+        return (phone == null || phone.isBlank()) && owner != null
+                ? preferredPhone(owner.getWhatsappNumber(), owner.getPhone()) : phone;
     }
 
     private void scheduleAutomation(PetReminder reminder) {

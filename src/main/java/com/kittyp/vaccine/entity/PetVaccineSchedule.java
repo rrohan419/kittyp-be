@@ -4,6 +4,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 import com.kittyp.common.entity.BaseEntity;
+import com.kittyp.clinic.entity.Clinic;
 import com.kittyp.user.entity.Pet;
 
 import jakarta.persistence.Column;
@@ -30,6 +31,10 @@ public class PetVaccineSchedule extends BaseEntity{
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "pet_id")
     private Pet pet;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "clinic_id")
+    private Clinic clinic;
 
     @ManyToOne(fetch = FetchType.EAGER)
     @JoinColumn(name = "vaccine_id")

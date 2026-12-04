@@ -37,6 +37,23 @@ public class AutomationMessageBridge {
             String sourceType, String sourceUuid, String stage, String recipientName,
             String petName, MessageChannel channel, String recipient, String subject,
             String body, LocalDateTime scheduledAt) {
+        schedule(tenantType, tenantId, automationId, sourceType, sourceUuid, stage, recipientName,
+                petName, channel, recipient, subject, body, scheduledAt, true);
+    }
+
+    @Transactional
+    public void ensureScheduled(MessageTenantType tenantType, Long tenantId, String automationId,
+            String sourceType, String sourceUuid, String stage, String recipientName,
+            String petName, MessageChannel channel, String recipient, String subject,
+            String body, LocalDateTime scheduledAt) {
+        schedule(tenantType, tenantId, automationId, sourceType, sourceUuid, stage, recipientName,
+                petName, channel, recipient, subject, body, scheduledAt, false);
+    }
+
+    private void schedule(MessageTenantType tenantType, Long tenantId, String automationId,
+            String sourceType, String sourceUuid, String stage, String recipientName,
+            String petName, MessageChannel channel, String recipient, String subject,
+            String body, LocalDateTime scheduledAt, boolean reactivateCancelled) {
         if (tenantId == null || recipient == null || recipient.isBlank()) return;
         String idempotency = "AUTO:" + sourceType + ":" + sourceUuid + ":" + stage + ":" + channel.name();
         var existing = messages.findByTenantTypeAndTenantIdAndIdempotencyKey(
@@ -45,7 +62,8 @@ public class AutomationMessageBridge {
             PracticeMessage message = existing.get();
             if (message.getStatus() == MessageStatus.SENT
                     || message.getStatus() == MessageStatus.DELIVERED
-                    || message.getStatus() == MessageStatus.READ) return;
+                    || message.getStatus() == MessageStatus.READ
+                    || (message.getStatus() == MessageStatus.CANCELLED && !reactivateCancelled)) return;
             message.setScheduledAt(scheduledAt);
             message.setRecipient(recipient);
             message.setRecipientName(recipientName);

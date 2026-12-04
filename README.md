@@ -29,14 +29,23 @@ The pet reminder job also processes active, incomplete vaccine schedules due wit
 next seven days. It sends an initial reminder on the first run in that window, and a final
 reminder one day before the due date (or on the due date if the earlier run was missed).
 Each stage is recorded on the vaccine schedule; completed schedules are excluded.
-The existing scheduler cron and time zone settings control when the job runs; like
-owner-created reminders, the due-date window uses the server's local date. Push is available for linked
-platform users; email and WhatsApp use the existing reminder integrations. Clinic-only
-owners are contacted when the pet has exactly one active clinic enrollment. An unavailable
-or ambiguous owner is logged and retried while the due date remains in the window.
+The existing scheduler cron and time zone settings control when the job runs; the due-date
+window uses the date in Asia/Kolkata. Clinic-created schedules retain the originating clinic
+and use that clinic's active pet enrollment for scheduled email and WhatsApp. Multiple clinics
+can create independent schedules for the same vaccine. Push is available for linked users.
+For a linked owner, the clinic owner's phone is used if the linked user has no phone number.
+Missing enrollment or contact details are logged.
 
-If Hibernate schema updates are disabled, apply `scripts/add_vaccine_reminder_timestamps.sql`
-before deploying. The fields record dispatch attempts, not confirmed delivery: existing
+Apply `scripts/add_vaccine_schedule_clinic.sql` before deploying the backend. If the reminder
+timestamp columns are missing, also apply `scripts/add_vaccine_reminder_timestamps.sql`.
+Existing schedules have a null `clinic_id`. Legacy schedules with multiple active clinic
+enrollments are logged and skipped until their originating clinic is verified and assigned;
+do not infer the origin from the clinic currently displaying the shared pet chart. Once
+assigned, the job reconciles missing messages when the due date is within seven days, or an
+authorized clinic user can update the schedule to reschedule them earlier. Check existing
+message statuses and sent timestamps before recovery to avoid duplicate sends.
+
+The fields record dispatch attempts, not confirmed delivery: existing
 push/email providers may report or handle delivery failures asynchronously, and a retry
 after a partial send can produce duplicates.
 
