@@ -3096,6 +3096,7 @@ public class ClinicServiceImpl implements ClinicService {
                         String.valueOf(request.vaccineMasterId())));
         PetVaccineSchedule schedule = PetVaccineSchedule.builder()
                 .pet(pet)
+                .clinic(clinic)
                 .vaccine(vaccine)
                 .dueDate(request.dueDate())
                 .completed(false)
@@ -3110,8 +3111,8 @@ public class ClinicServiceImpl implements ClinicService {
         String petName = pet.getName() == null || pet.getName().isBlank() ? "your pet" : pet.getName();
         String vaccineName = vaccine.getName() == null ? "vaccination" : vaccine.getName();
         String body = String.format("%s has a %s vaccination due", petName, vaccineName);
-        List<ClinicPetEnrollment> enrollments = clinicPetEnrollmentRepository.findByPet_IdAndIsActiveTrue(pet.getId());
-        ClinicPetEnrollment enrollment = enrollments.size() == 1 ? enrollments.get(0) : null;
+        ClinicPetEnrollment enrollment = clinicPetEnrollmentRepository
+                .findByClinic_IdAndPet_IdAndIsActiveTrue(clinic.getId(), pet.getId()).orElse(null);
         ClinicPetOwner owner = enrollment == null ? null : enrollment.getClinicOwner();
         User linkedUser = owner == null ? null : owner.getLinkedUser();
         String recipientName = linkedUser != null && linkedUser.getFirstName() != null
@@ -3121,14 +3122,18 @@ public class ClinicServiceImpl implements ClinicService {
                 && !linkedUser.getEmail().isBlank()
                 ? linkedUser.getEmail()
                 : owner == null ? null : owner.getEmail();
-        String phone = linkedUser == null
-                ? owner == null ? null
-                        : preferredPhone(owner.getWhatsappNumber(), owner.getPhone())
-                : linkedUser.getWhatsappNumber() != null && !linkedUser.getWhatsappNumber().isBlank()
-                        ? linkedUser.getWhatsappNumber()
-                        : linkedUser.getPhoneNumber();
+        String phone = linkedUser == null ? null
+                : preferredPhone(linkedUser.getWhatsappNumber(), linkedUser.getPhoneNumber());
+        if ((phone == null || phone.isBlank()) && owner != null) {
+            phone = preferredPhone(owner.getWhatsappNumber(), owner.getPhone());
+        }
         MessageTenant tenant = messagingTenant(clinic);
         if (tenant == null) return;
+        if (enrollment == null || owner == null) {
+            log.warn("Cannot schedule vaccine reminder {}: no active owner enrollment for clinic {}",
+                    schedule.getId(), clinic.getId());
+            return;
+        }
         MessageTenantType tenantType = tenant.type();
         Long tenantId = tenant.id();
         java.time.LocalDate today = LocalDate.now(ZoneId.of("Asia/Kolkata"));
@@ -3167,6 +3172,19 @@ public class ClinicServiceImpl implements ClinicService {
                         "Pet vaccination reminder", body, oneAt);
             }
         }
+        if ((email == null || email.isBlank()) && (phone == null || phone.isBlank())) {
+            log.warn("Cannot schedule vaccine reminder {}: no recipient contact for clinic {}",
+                    schedule.getId(), clinic.getId());
+        } else {
+            if (email == null || email.isBlank()) {
+                log.warn("Cannot schedule vaccine email reminder {}: no email for clinic {}",
+                        schedule.getId(), clinic.getId());
+            }
+            if (phone == null || phone.isBlank()) {
+                log.warn("Cannot schedule vaccine WhatsApp reminder {}: no phone for clinic {}",
+                        schedule.getId(), clinic.getId());
+            }
+        }
     }
 
     @Override
@@ -3189,15 +3207,7 @@ public class ClinicServiceImpl implements ClinicService {
             schedule.setCertificateUrl(request.certificateUrl().trim());
         }
         schedule = petVaccineScheduleDao.save(schedule);
-        String sourceUuid = "VACCINE_SCHEDULE_" + schedule.getId();
-        MessageTenant tenant = messagingTenant(clinic);
-        if (tenant == null) return vaccineModel(schedule);
-        automationMessageBridge.cancelSource(tenant.type(), tenant.id(),
-                "PET_VACCINE_SCHEDULE", sourceUuid);
-        if (tenant.type() == MessageTenantType.DOCTOR) {
-            automationMessageBridge.cancelSource(MessageTenantType.CLINIC, clinic.getId(),
-                    "PET_VACCINE_SCHEDULE", sourceUuid);
-        }
+        cancelVaccineAutomation(clinic, schedule);
         return vaccineModel(schedule);
     }
 
@@ -3234,7 +3244,18 @@ public class ClinicServiceImpl implements ClinicService {
         }
         schedule = petVaccineScheduleDao.save(schedule);
         if (!completed) {
-            scheduleVaccineAutomation(clinic, pet, schedule, vaccine);
+            if (schedule.getClinic() != null) {
+                scheduleVaccineAutomation(schedule.getClinic(), pet, schedule, vaccine);
+            } else {
+                List<ClinicPetEnrollment> enrollments = clinicPetEnrollmentRepository
+                        .findByPet_IdAndIsActiveTrue(pet.getId());
+                if (enrollments.size() == 1 && enrollments.get(0).getClinic().getId().equals(clinic.getId())) {
+                    scheduleVaccineAutomation(clinic, pet, schedule, vaccine);
+                } else {
+                    log.warn("Cannot schedule legacy vaccine reminder {}: originating clinic is ambiguous",
+                            schedule.getId());
+                }
+            }
         }
         return vaccineModel(schedule);
     }
@@ -3274,7 +3295,8 @@ public class ClinicServiceImpl implements ClinicService {
 
     private void cancelVaccineAutomation(Clinic clinic, PetVaccineSchedule schedule) {
         String sourceUuid = "VACCINE_SCHEDULE_" + schedule.getId();
-        MessageTenant tenant = messagingTenant(clinic);
+        Clinic messageClinic = schedule.getClinic() != null ? schedule.getClinic() : clinic;
+        MessageTenant tenant = messagingTenant(messageClinic);
         if (tenant == null) {
             return;
         }
@@ -3282,7 +3304,7 @@ public class ClinicServiceImpl implements ClinicService {
                 tenant.type(), tenant.id(), "PET_VACCINE_SCHEDULE", sourceUuid);
         if (tenant.type() == MessageTenantType.DOCTOR) {
             automationMessageBridge.cancelSource(
-                    MessageTenantType.CLINIC, clinic.getId(), "PET_VACCINE_SCHEDULE", sourceUuid);
+                    MessageTenantType.CLINIC, messageClinic.getId(), "PET_VACCINE_SCHEDULE", sourceUuid);
         }
     }
 

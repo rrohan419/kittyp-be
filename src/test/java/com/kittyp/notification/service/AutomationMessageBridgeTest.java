@@ -170,4 +170,22 @@ class AutomationMessageBridgeTest {
         assertNull(message.getProviderMessageId());
         verify(messages).save(message);
     }
+
+    @Test
+    void schedulerReconciliationDoesNotReactivateCancelledReminder() {
+        PracticeMessage message = new PracticeMessage();
+        message.setStatus(MessageStatus.CANCELLED);
+        when(messages.findByTenantTypeAndTenantIdAndIdempotencyKey(
+                MessageTenantType.CLINIC, 12L,
+                "AUTO:PET_VACCINE_SCHEDULE:VACCINE_SCHEDULE_7:ONE_DAY:EMAIL"))
+                .thenReturn(Optional.of(message));
+
+        bridge.ensureScheduled(MessageTenantType.CLINIC, 12L, "VACCINE_REMINDER",
+                "PET_VACCINE_SCHEDULE", "VACCINE_SCHEDULE_7", "ONE_DAY",
+                "Pat", "Milo", MessageChannel.EMAIL, "pat@example.com",
+                "Reminder", "Body", java.time.LocalDateTime.now());
+
+        assertEquals(MessageStatus.CANCELLED, message.getStatus());
+        verify(messages, never()).save(message);
+    }
 }

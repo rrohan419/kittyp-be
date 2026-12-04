@@ -146,11 +146,11 @@ class PetReminderServiceVaccineTest {
         verify(outbound).sendVaccineReminder(eq("1234567890"), eq(List.of("Pat", "Milo", "Clinic", "Rabies",
                 schedule.getDueDate().format(DateTimeFormatter.ofPattern("dd MMM yyyy")))),
                 eq(null), eq(schedule.getPet()));
-        verify(automation).schedule(eq(MessageTenantType.CLINIC), eq(12L), eq("VACCINE_REMINDER"),
+        verify(automation).ensureScheduled(eq(MessageTenantType.CLINIC), eq(12L), eq("VACCINE_REMINDER"),
                 eq("PET_VACCINE_SCHEDULE"), eq("VACCINE_SCHEDULE_10"), eq("ONE_DAY"),
                 eq("Pat"), eq("Milo"), eq(MessageChannel.EMAIL), eq("owner@example.com"),
                 anyString(), anyString(), any());
-        verify(automation).schedule(eq(MessageTenantType.CLINIC), eq(12L), eq("VACCINE_REMINDER"),
+        verify(automation).ensureScheduled(eq(MessageTenantType.CLINIC), eq(12L), eq("VACCINE_REMINDER"),
                 eq("PET_VACCINE_SCHEDULE"), eq("VACCINE_SCHEDULE_10"), eq("ONE_DAY"),
                 eq("Pat"), eq("Milo"), eq(MessageChannel.WHATSAPP), eq("1234567890"),
                 anyString(), anyString(), any());
@@ -210,6 +210,143 @@ class PetReminderServiceVaccineTest {
         assertNull(ambiguous.getOneDaySentAt());
         assertNull(failing.getOneDaySentAt());
         verify(schedules, never()).save(any());
+    }
+
+    @Test
+    void dispatchesEachClinicsVaccineScheduleUsingItsOwnEnrollment() {
+        PetVaccineSchedule first = schedule(LocalDate.now().plusDays(1));
+        PetVaccineSchedule second = schedule(LocalDate.now().plusDays(1));
+        second.setId(11L);
+        Clinic firstClinic = Clinic.builder().name("First clinic").build();
+        firstClinic.setId(12L);
+        Clinic secondClinic = Clinic.builder().name("Second clinic").build();
+        secondClinic.setId(13L);
+        first.setClinic(firstClinic);
+        second.setClinic(secondClinic);
+        ClinicPetOwner firstOwner = ClinicPetOwner.builder().firstName("First")
+                .email("first@example.com").phone("1111111111").build();
+        ClinicPetOwner secondOwner = ClinicPetOwner.builder().firstName("Second")
+                .email("second@example.com").phone("2222222222").build();
+        when(schedules.findPendingReminders(any(), any())).thenReturn(List.of(first, second));
+        when(enrollments.findByClinic_IdAndPet_IdAndIsActiveTrue(12L, 1L))
+                .thenReturn(Optional.of(ClinicPetEnrollment.builder()
+                        .clinic(firstClinic).clinicOwner(firstOwner).build()));
+        when(enrollments.findByClinic_IdAndPet_IdAndIsActiveTrue(13L, 1L))
+                .thenReturn(Optional.of(ClinicPetEnrollment.builder()
+                        .clinic(secondClinic).clinicOwner(secondOwner).build()));
+        when(whatsApp.isDeliveryEnabled()).thenReturn(true);
+        when(automation.canDispatch(any(), anyLong(), anyString(), anyString(), anyString(), any()))
+                .thenReturn(true);
+        when(mail.sendPetReminderEmail(anyBoolean(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any(), anyBoolean())).thenReturn(true);
+
+        assertEquals(2, service.processDueReminders());
+        verify(automation).ensureScheduled(eq(MessageTenantType.CLINIC), eq(12L), eq("VACCINE_REMINDER"),
+                eq("PET_VACCINE_SCHEDULE"), eq("VACCINE_SCHEDULE_10"), eq("ONE_DAY"),
+                eq("First"), eq("Milo"), eq(MessageChannel.EMAIL), eq("first@example.com"),
+                anyString(), anyString(), any());
+        verify(automation).ensureScheduled(eq(MessageTenantType.CLINIC), eq(13L), eq("VACCINE_REMINDER"),
+                eq("PET_VACCINE_SCHEDULE"), eq("VACCINE_SCHEDULE_11"), eq("ONE_DAY"),
+                eq("Second"), eq("Milo"), eq(MessageChannel.WHATSAPP), eq("2222222222"),
+                anyString(), anyString(), any());
+        verify(outbound).sendVaccineReminder(eq("1111111111"), eq(List.of("First", "Milo",
+                "First clinic", "Rabies", first.getDueDate().format(DateTimeFormatter.ofPattern("dd MMM yyyy")))),
+                eq(null), eq(first.getPet()));
+        verify(outbound).sendVaccineReminder(eq("2222222222"), eq(List.of("Second", "Milo",
+                "Second clinic", "Rabies", second.getDueDate().format(DateTimeFormatter.ofPattern("dd MMM yyyy")))),
+                eq(null), eq(second.getPet()));
+        verify(enrollments, never()).findByPet_IdAndIsActiveTrue(1L);
+        verify(users, never()).findOptionalByPetUuid(anyString());
+    }
+
+    @Test
+    void ambiguousLegacyScheduleDoesNotSendUnmanagedEmailOrPush() {
+        PetVaccineSchedule schedule = schedule(LocalDate.now().plusDays(1));
+        when(schedules.findPendingReminders(any(), any())).thenReturn(List.of(schedule));
+        when(enrollments.findByPet_IdAndIsActiveTrue(1L)).thenReturn(List.of(
+                ClinicPetEnrollment.builder().build(), ClinicPetEnrollment.builder().build()));
+
+        assertEquals(0, service.processDueReminders());
+        verify(users, never()).findOptionalByPetUuid(anyString());
+        verify(userService, never()).sendPushNotification(any(), any(), any());
+        verify(mail, never()).sendPetReminderEmail(anyBoolean(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any());
+        verify(automation, never()).ensureScheduled(any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any());
+        assertNull(schedule.getOneDaySentAt());
+    }
+
+    @Test
+    void clinicScheduleWithoutActiveEnrollmentDoesNotFallBackToLinkedUser() {
+        PetVaccineSchedule schedule = schedule(LocalDate.now().plusDays(1));
+        Clinic clinic = Clinic.builder().name("Clinic").build();
+        clinic.setId(12L);
+        schedule.setClinic(clinic);
+        when(schedules.findPendingReminders(any(), any())).thenReturn(List.of(schedule));
+        when(enrollments.findByClinic_IdAndPet_IdAndIsActiveTrue(12L, 1L)).thenReturn(Optional.empty());
+
+        assertEquals(0, service.processDueReminders());
+        verify(users, never()).findOptionalByPetUuid(anyString());
+        verify(userService, never()).sendPushNotification(any(), any(), any());
+        verify(automation, never()).ensureScheduled(any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void clinicScheduleUsesItsEnrolledOwnersLinkedUser() {
+        PetVaccineSchedule schedule = schedule(LocalDate.now().plusDays(1));
+        Clinic clinic = Clinic.builder().name("Clinic").build();
+        clinic.setId(12L);
+        schedule.setClinic(clinic);
+        User user = User.builder().firstName("Pat").email("linked@example.com").build();
+        ClinicPetOwner owner = ClinicPetOwner.builder().firstName("Owner")
+                .email("owner@example.com").phone("1234567890").linkedUser(user).build();
+        when(schedules.findPendingReminders(any(), any())).thenReturn(List.of(schedule));
+        when(enrollments.findByClinic_IdAndPet_IdAndIsActiveTrue(12L, 1L))
+                .thenReturn(Optional.of(ClinicPetEnrollment.builder().clinic(clinic).clinicOwner(owner).build()));
+        when(automation.canDispatch(eq(MessageTenantType.CLINIC), eq(12L), eq("PET_VACCINE_SCHEDULE"),
+                eq("VACCINE_SCHEDULE_10"), eq("ONE_DAY"), eq(MessageChannel.EMAIL))).thenReturn(true);
+        when(automation.canDispatch(eq(MessageTenantType.CLINIC), eq(12L), eq("PET_VACCINE_SCHEDULE"),
+                eq("VACCINE_SCHEDULE_10"), eq("ONE_DAY"), eq(MessageChannel.WHATSAPP))).thenReturn(true);
+        when(whatsApp.isDeliveryEnabled()).thenReturn(true);
+        when(mail.sendPetReminderEmail(anyBoolean(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any(), any(), any(), anyBoolean())).thenReturn(true);
+
+        assertEquals(1, service.processDueReminders());
+        verify(automation).ensureScheduled(eq(MessageTenantType.CLINIC), eq(12L), eq("VACCINE_REMINDER"),
+                eq("PET_VACCINE_SCHEDULE"), eq("VACCINE_SCHEDULE_10"), eq("ONE_DAY"),
+                eq("Pat"), eq("Milo"), eq(MessageChannel.EMAIL), eq("linked@example.com"),
+                anyString(), anyString(), any());
+        verify(automation).markSent(MessageTenantType.CLINIC, 12L, "PET_VACCINE_SCHEDULE",
+                "VACCINE_SCHEDULE_10", "ONE_DAY", MessageChannel.EMAIL, null);
+        verify(automation).ensureScheduled(eq(MessageTenantType.CLINIC), eq(12L), eq("VACCINE_REMINDER"),
+                eq("PET_VACCINE_SCHEDULE"), eq("VACCINE_SCHEDULE_10"), eq("ONE_DAY"),
+                eq("Pat"), eq("Milo"), eq(MessageChannel.WHATSAPP), eq("1234567890"),
+                anyString(), anyString(), any());
+        verify(outbound).sendVaccineReminder(eq("1234567890"), any(), eq(user), eq(schedule.getPet()));
+        verify(users, never()).findOptionalByPetUuid(anyString());
+    }
+
+    @Test
+    void failedClinicEmailIsNotMarkedSentEvenWhenPushSucceeds() {
+        PetVaccineSchedule schedule = schedule(LocalDate.now().plusDays(1));
+        Clinic clinic = Clinic.builder().name("Clinic").build();
+        clinic.setId(12L);
+        schedule.setClinic(clinic);
+        User user = User.builder().firstName("Pat").email("linked@example.com").build();
+        ClinicPetOwner owner = ClinicPetOwner.builder().linkedUser(user).build();
+        when(schedules.findPendingReminders(any(), any())).thenReturn(List.of(schedule));
+        when(enrollments.findByClinic_IdAndPet_IdAndIsActiveTrue(12L, 1L))
+                .thenReturn(Optional.of(ClinicPetEnrollment.builder().clinic(clinic).clinicOwner(owner).build()));
+        when(userService.sendPushNotification(anyString(), anyString(), anyString())).thenReturn(true);
+        when(automation.canDispatch(eq(MessageTenantType.CLINIC), eq(12L), eq("PET_VACCINE_SCHEDULE"),
+                eq("VACCINE_SCHEDULE_10"), eq("ONE_DAY"), eq(MessageChannel.EMAIL))).thenReturn(true);
+
+        assertEquals(0, service.processDueReminders());
+        verify(automation).markFailed(MessageTenantType.CLINIC, 12L, "PET_VACCINE_SCHEDULE",
+                "VACCINE_SCHEDULE_10", "ONE_DAY", MessageChannel.EMAIL, "EMAIL_FAILED");
+        verify(automation, never()).markSent(any(), anyLong(), anyString(), anyString(), anyString(), any(), any());
+        assertNull(schedule.getOneDaySentAt());
     }
 
     @Test
