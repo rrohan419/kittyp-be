@@ -9,7 +9,7 @@ import com.google.genai.Client;
 @Configuration
 public class GeminiConfig {
 
-    @Value("${google.api.key}")
+    @Value("${google.gemini.api.key}")
     private String apiKey;
 
     @Bean
