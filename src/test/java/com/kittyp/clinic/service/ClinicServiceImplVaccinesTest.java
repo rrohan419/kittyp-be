@@ -108,6 +108,8 @@ class ClinicServiceImplVaccinesTest {
         assertEquals("Rabies", model.vaccineName());
         assertEquals(LocalDate.of(2026, 9, 15), model.dueDate());
         assertEquals(false, model.completed());
+        assertEquals(CLINIC_UUID, model.clinicUuid());
+        assertEquals("Branch", model.clinicName());
     }
 
     @Test
@@ -215,6 +217,7 @@ class ClinicServiceImplVaccinesTest {
         VaccineMaster master = VaccineMaster.builder().name("Rabies").species("DOG").build();
         PetVaccineSchedule schedule = PetVaccineSchedule.builder()
                 .pet(pet)
+                .clinic(clinic)
                 .vaccine(master)
                 .dueDate(LocalDate.of(2026, 8, 1))
                 .completed(false)
@@ -245,6 +248,7 @@ class ClinicServiceImplVaccinesTest {
         VaccineMaster master = VaccineMaster.builder().name("Rabies").species("DOG").build();
         PetVaccineSchedule schedule = PetVaccineSchedule.builder()
                 .pet(pet)
+                .clinic(clinic)
                 .vaccine(master)
                 .dueDate(LocalDate.of(2026, 8, 1))
                 .completed(false)
@@ -269,7 +273,7 @@ class ClinicServiceImplVaccinesTest {
         VaccineMaster newMaster = VaccineMaster.builder().name("DHPP").species("DOG").build();
         newMaster.setId(4L);
         PetVaccineSchedule schedule = PetVaccineSchedule.builder()
-                .pet(pet).vaccine(oldMaster).dueDate(LocalDate.of(2026, 1, 1)).completed(false).build();
+                .pet(pet).clinic(clinic).vaccine(oldMaster).dueDate(LocalDate.of(2026, 1, 1)).completed(false).build();
         schedule.setId(11L);
         schedule.setIsActive(true);
         stubAccess(admin, clinic, pet);
@@ -302,15 +306,13 @@ class ClinicServiceImplVaccinesTest {
         VaccineMaster master = VaccineMaster.builder().name("Rabies").species("DOG").build();
         master.setId(3L);
         PetVaccineSchedule schedule = PetVaccineSchedule.builder()
-                .pet(pet).vaccine(master).dueDate(LocalDate.now().plusDays(5)).completed(false).build();
+                .pet(pet).clinic(clinic).vaccine(master).dueDate(LocalDate.now().plusDays(5)).completed(false).build();
         schedule.setId(15L);
         schedule.setIsActive(true);
         stubAccess(admin, clinic, pet);
         when(petVaccineScheduleDao.findById(15L)).thenReturn(Optional.of(schedule));
         when(vaccineMasterRepository.findById(3L)).thenReturn(Optional.of(master));
         when(petVaccineScheduleDao.save(any(PetVaccineSchedule.class))).thenAnswer(inv -> inv.getArgument(0));
-        when(clinicPetEnrollmentRepository.findByPet_IdAndIsActiveTrue(pet.getId()))
-                .thenReturn(List.of(enrollment));
         when(clinicPetEnrollmentRepository.findByClinic_IdAndPet_IdAndIsActiveTrue(clinic.getId(), pet.getId()))
                 .thenReturn(Optional.of(enrollment));
 
@@ -335,7 +337,7 @@ class ClinicServiceImplVaccinesTest {
         Pet pet = pet(clinic);
         VaccineMaster master = VaccineMaster.builder().name("Rabies").species("DOG").build();
         PetVaccineSchedule schedule = PetVaccineSchedule.builder()
-                .pet(pet).vaccine(master).dueDate(LocalDate.now().plusDays(2)).completed(false).build();
+                .pet(pet).clinic(clinic).vaccine(master).dueDate(LocalDate.now().plusDays(2)).completed(false).build();
         schedule.setId(12L);
         schedule.setIsActive(true);
         stubAccess(admin, clinic, pet);
@@ -356,7 +358,7 @@ class ClinicServiceImplVaccinesTest {
         Pet pet = pet(clinic);
         VaccineMaster master = VaccineMaster.builder().name("Rabies").species("DOG").build();
         PetVaccineSchedule schedule = PetVaccineSchedule.builder()
-                .pet(pet).vaccine(master).dueDate(LocalDate.now().minusDays(10)).completed(true)
+                .pet(pet).clinic(clinic).vaccine(master).dueDate(LocalDate.now().minusDays(10)).completed(true)
                 .completedDate(LocalDate.now().minusDays(1)).build();
         schedule.setId(13L);
         schedule.setIsActive(true);
@@ -416,7 +418,7 @@ class ClinicServiceImplVaccinesTest {
     }
 
     @Test
-    void completionCancelsMessagesForOriginatingClinic() {
+    void anotherClinicCannotChangeOrCancelTheOriginatingClinicsSchedule() {
         User admin = user(1L, EMAIL);
         Clinic currentClinic = clinic(admin);
         Clinic originClinic = Clinic.builder().name("Origin").build();
@@ -428,14 +430,31 @@ class ClinicServiceImplVaccinesTest {
         schedule.setId(21L);
         stubAccess(admin, currentClinic, pet);
         when(petVaccineScheduleDao.findById(21L)).thenReturn(Optional.of(schedule));
-        when(petVaccineScheduleDao.save(any(PetVaccineSchedule.class))).thenAnswer(inv -> inv.getArgument(0));
+        UpdateVaccineRequest request = new UpdateVaccineRequest(3L, LocalDate.now(), false, null, null, false);
+        assertThrows(CustomException.class, () -> clinicService.markVaccineGiven(CLINIC_UUID, PET_UUID, 21L, null, EMAIL));
+        assertThrows(CustomException.class, () -> clinicService.updateVaccine(CLINIC_UUID, PET_UUID, 21L, request, EMAIL));
+        assertThrows(CustomException.class, () -> clinicService.deleteVaccine(CLINIC_UUID, PET_UUID, 21L, EMAIL));
+        verify(petVaccineScheduleDao, never()).save(any());
+        verify(automationMessageBridge, never()).cancelSource(any(), any(), any(), any());
+    }
 
-        clinicService.markVaccineGiven(CLINIC_UUID, PET_UUID, 21L, null, EMAIL);
-
-        verify(automationMessageBridge).cancelSource(
-                MessageTenantType.CLINIC, 200L, "PET_VACCINE_SCHEDULE", "VACCINE_SCHEDULE_21");
-        verify(automationMessageBridge, never()).cancelSource(
-                MessageTenantType.CLINIC, 100L, "PET_VACCINE_SCHEDULE", "VACCINE_SCHEDULE_21");
+    @Test
+    void unknownOriginScheduleIsReadOnly() {
+        User admin = user(1L, EMAIL);
+        Clinic clinic = clinic(admin);
+        Pet pet = pet(clinic);
+        PetVaccineSchedule schedule = PetVaccineSchedule.builder().pet(pet)
+                .vaccine(VaccineMaster.builder().name("Rabies").build())
+                .dueDate(LocalDate.now().plusDays(1)).completed(false).build();
+        schedule.setId(21L);
+        stubAccess(admin, clinic, pet);
+        when(petVaccineScheduleDao.findById(21L)).thenReturn(Optional.of(schedule));
+        UpdateVaccineRequest request = new UpdateVaccineRequest(3L, LocalDate.now(), false, null, null, false);
+        assertThrows(CustomException.class, () -> clinicService.markVaccineGiven(CLINIC_UUID, PET_UUID, 21L, null, EMAIL));
+        assertThrows(CustomException.class, () -> clinicService.updateVaccine(CLINIC_UUID, PET_UUID, 21L, request, EMAIL));
+        assertThrows(CustomException.class, () -> clinicService.deleteVaccine(CLINIC_UUID, PET_UUID, 21L, EMAIL));
+        verify(petVaccineScheduleDao, never()).save(any());
+        verify(automationMessageBridge, never()).cancelSource(any(), any(), any(), any());
     }
 
     @Test

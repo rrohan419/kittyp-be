@@ -3194,7 +3194,7 @@ public class ClinicServiceImpl implements ClinicService {
         Clinic clinic = access(clinicUuid, email);
         requireOperational(clinic);
         Pet pet = resolveAccessiblePet(clinic, petUuid, email).pet();
-        PetVaccineSchedule schedule = requireActiveVaccineForPet(scheduleId, pet);
+        PetVaccineSchedule schedule = requireActiveVaccineForPet(scheduleId, pet, clinic);
         schedule.setCompleted(true);
         LocalDate completedDate = request != null && request.completedDate() != null
                 ? request.completedDate()
@@ -3218,7 +3218,7 @@ public class ClinicServiceImpl implements ClinicService {
         Clinic clinic = access(clinicUuid, email);
         requireOperational(clinic);
         Pet pet = resolveAccessiblePet(clinic, petUuid, email).pet();
-        PetVaccineSchedule schedule = requireActiveVaccineForPet(scheduleId, pet);
+        PetVaccineSchedule schedule = requireActiveVaccineForPet(scheduleId, pet, clinic);
         requireVaccineEditable(schedule);
         VaccineMaster vaccine = vaccineMasterRepository.findById(request.vaccineMasterId())
                 .orElseThrow(() -> new ResourceNotFoundException("vaccine", "id",
@@ -3244,18 +3244,7 @@ public class ClinicServiceImpl implements ClinicService {
         }
         schedule = petVaccineScheduleDao.save(schedule);
         if (!completed) {
-            if (schedule.getClinic() != null) {
-                scheduleVaccineAutomation(schedule.getClinic(), pet, schedule, vaccine);
-            } else {
-                List<ClinicPetEnrollment> enrollments = clinicPetEnrollmentRepository
-                        .findByPet_IdAndIsActiveTrue(pet.getId());
-                if (enrollments.size() == 1 && enrollments.get(0).getClinic().getId().equals(clinic.getId())) {
-                    scheduleVaccineAutomation(clinic, pet, schedule, vaccine);
-                } else {
-                    log.warn("Cannot schedule legacy vaccine reminder {}: originating clinic is ambiguous",
-                            schedule.getId());
-                }
-            }
+            scheduleVaccineAutomation(schedule.getClinic(), pet, schedule, vaccine);
         }
         return vaccineModel(schedule);
     }
@@ -3266,14 +3255,14 @@ public class ClinicServiceImpl implements ClinicService {
         Clinic clinic = access(clinicUuid, email);
         requireOperational(clinic);
         Pet pet = resolveAccessiblePet(clinic, petUuid, email).pet();
-        PetVaccineSchedule schedule = requireActiveVaccineForPet(scheduleId, pet);
+        PetVaccineSchedule schedule = requireActiveVaccineForPet(scheduleId, pet, clinic);
         requireVaccineEditable(schedule);
         cancelVaccineAutomation(clinic, schedule);
         schedule.setIsActive(false);
         petVaccineScheduleDao.save(schedule);
     }
 
-    private PetVaccineSchedule requireActiveVaccineForPet(Long scheduleId, Pet pet) {
+    private PetVaccineSchedule requireActiveVaccineForPet(Long scheduleId, Pet pet, Clinic clinic) {
         PetVaccineSchedule schedule = petVaccineScheduleDao.findById(scheduleId)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "vaccine schedule", "id", String.valueOf(scheduleId)));
@@ -3281,6 +3270,14 @@ public class ClinicServiceImpl implements ClinicService {
                 || schedule.getPet() == null
                 || !pet.getUuid().equals(schedule.getPet().getUuid())) {
             throw new CustomException("Vaccine schedule does not belong to this pet.", HttpStatus.NOT_FOUND);
+        }
+        if (schedule.getClinic() == null) {
+            throw new CustomException("This vaccination has no known originating clinic and is read-only.",
+                    HttpStatus.CONFLICT);
+        }
+        if (!clinic.getId().equals(schedule.getClinic().getId())) {
+            throw new CustomException("Only the originating clinic can change this vaccination.",
+                    HttpStatus.FORBIDDEN);
         }
         return schedule;
     }
@@ -3835,7 +3832,9 @@ public class ClinicServiceImpl implements ClinicService {
     private VaccineScheduleModel vaccineModel(PetVaccineSchedule schedule) {
         return new VaccineScheduleModel(schedule.getId(), schedule.getVaccine().getId(),
                 schedule.getVaccine().getName(), schedule.getDueDate(),
-                schedule.getCompleted(), schedule.getCompletedDate(), schedule.getCertificateUrl());
+                schedule.getCompleted(), schedule.getCompletedDate(), schedule.getCertificateUrl(),
+                schedule.getClinic() == null ? null : schedule.getClinic().getUuid(),
+                schedule.getClinic() == null ? null : schedule.getClinic().getName());
     }
 
     private RetentionAlertModel vaccineAlert(PetVaccineSchedule schedule, LocalDate today) {

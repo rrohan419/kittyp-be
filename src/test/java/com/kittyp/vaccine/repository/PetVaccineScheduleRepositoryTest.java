@@ -10,7 +10,10 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+import org.springframework.data.domain.PageRequest;
 
+import com.kittyp.clinic.entity.Clinic;
+import com.kittyp.clinic.enums.ClinicStatus;
 import com.kittyp.user.entity.Pet;
 import com.kittyp.vaccine.entity.PetVaccineSchedule;
 import com.kittyp.vaccine.entity.VaccineMaster;
@@ -53,6 +56,57 @@ class PetVaccineScheduleRepositoryTest {
 
         assertEquals(List.of(dueToday.getId(), dueInSeven.getId()),
                 pending.stream().map(PetVaccineSchedule::getId).toList());
+    }
+
+    @Test
+    void parentPagesFilterBeforePagingAndFindOverlapsAcrossClinics() {
+        Pet pet = Pet.builder().uuid("PAGED-PET").name("Milo").build();
+        pet.setCreatedAt(LocalDateTime.now());
+        entityManager.persist(pet);
+        Pet otherPet = Pet.builder().uuid("OTHER-PET").name("Other").build();
+        otherPet.setCreatedAt(LocalDateTime.now());
+        entityManager.persist(otherPet);
+        Clinic a = Clinic.builder().uuid("clinic-a").name("A").status(ClinicStatus.VERIFIED).build();
+        Clinic b = Clinic.builder().uuid("clinic-b").name("B").status(ClinicStatus.VERIFIED).build();
+        a.setCreatedAt(LocalDateTime.now());
+        b.setCreatedAt(LocalDateTime.now());
+        entityManager.persist(a);
+        entityManager.persist(b);
+        VaccineMaster rabies = VaccineMaster.builder().name("Rabies").build();
+        VaccineMaster other = VaccineMaster.builder().name("Other").build();
+        rabies.setCreatedAt(LocalDateTime.now());
+        other.setCreatedAt(LocalDateTime.now());
+        entityManager.persist(rabies);
+        entityManager.persist(other);
+        PetVaccineSchedule first = save(pet, rabies, LocalDate.of(2026, 1, 1), false, false, true);
+        first.setClinic(a);
+        PetVaccineSchedule second = save(pet, rabies, LocalDate.of(2026, 2, 1), false, false, true);
+        second.setClinic(b);
+        PetVaccineSchedule unknown = save(pet, other, null, false, false, true);
+        PetVaccineSchedule completed = save(pet, rabies, LocalDate.of(2026, 1, 1), true, false, true);
+        completed.setClinic(a);
+        completed.setCompletedDate(LocalDate.of(2026, 3, 1));
+        PetVaccineSchedule unrelated = save(otherPet, other, LocalDate.of(2026, 1, 1), false, false, true);
+        unrelated.setClinic(b);
+        entityManager.flush();
+        entityManager.clear();
+
+        var firstPage = repository.findParentPage("PAGED-PET", false, "all", PageRequest.of(0, 1));
+        assertEquals(3, firstPage.getTotalElements());
+        assertEquals(first.getId(), firstPage.getContent().get(0).getId());
+        assertEquals(second.getId(), repository.findParentPage("PAGED-PET", false, "all",
+                PageRequest.of(1, 1)).getContent().get(0).getId());
+        assertEquals(unknown.getId(), repository.findParentPage("PAGED-PET", false, "__unknown__",
+                PageRequest.of(0, 1)).getContent().get(0).getId());
+        assertEquals(List.of(first.getId()), repository.findParentPage("PAGED-PET", false, "clinic-a",
+                PageRequest.of(0, 10)).stream().map(PetVaccineSchedule::getId).toList());
+        assertEquals(List.of(completed.getId()), repository.findParentPage("PAGED-PET", true, "all",
+                PageRequest.of(0, 10)).stream().map(PetVaccineSchedule::getId).toList());
+        assertEquals(List.of(rabies.getId()), repository.findOverlappingVaccineIds(
+                "PAGED-PET", List.of(rabies.getId(), other.getId())));
+        assertEquals(3, repository.findParentClinics("PAGED-PET").size());
+        assertEquals(List.of(first.getId()), repository.findPetDues("PAGED-PET", LocalDate.of(2026, 1, 1))
+                .stream().map(PetVaccineSchedule::getId).toList());
     }
 
     private PetVaccineSchedule save(Pet pet, VaccineMaster vaccine, LocalDate dueDate,

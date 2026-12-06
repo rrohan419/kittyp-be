@@ -224,6 +224,23 @@ public class S3StorageService {
         return request.url();
     }
 
+    public String userObjectKeyFromUrl(String fileUrl) {
+        URI uri;
+        try {
+            uri = URI.create(fileUrl);
+        } catch (IllegalArgumentException ex) {
+            throw new CustomException("Certificate location is invalid", HttpStatus.BAD_REQUEST);
+        }
+        String bucketHost = s3Client.utilities().getUrl(b -> b.bucket(userBucket).key("validation")).getHost();
+        if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null
+                || !bucketHost.equalsIgnoreCase(uri.getHost()) || uri.getPort() != -1
+                || uri.getUserInfo() != null || uri.getQuery() != null || uri.getFragment() != null
+                || uri.getPath() == null || !uri.getPath().startsWith("/")) {
+            throw new CustomException("Certificate location is not supported", HttpStatus.BAD_REQUEST);
+        }
+        return uri.getPath().substring(1);
+    }
+
     public String getPublicUrl(String key) {
         return "https://" + userBucket + ".s3.amazonaws.com/" + key;
     }

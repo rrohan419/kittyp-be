@@ -23,6 +23,30 @@ Kittyp Backend (`kittyp-be`) is the server-side application powering the Kittyp 
 
 ---
 
+### Parent vaccination records
+
+The authenticated pet owner can list active vaccination records from every clinic via
+`GET /api/v1/pet/{uuid}/vaccinations`. Records retain their originating clinic; legacy
+records without a clinic are returned with a null clinic. Schedules are not merged or
+automatically completed when another clinic records a vaccination.
+For growing histories, `GET /api/v1/pet/{uuid}/vaccinations/page` accepts required
+`completed` (true or false), one-based `page` (default 1), `size` (default 10, max 50),
+and `clinic` (`all`, `__unknown__`, or a clinic UUID). It returns records, page counts,
+clinic options, and overlap indicators computed across all clinics and pages. Scheduled
+records are ordered by due date and completed records by most recent completion date,
+with undated records last.
+Only the originating clinic can change or complete its schedules. Schedules with an
+unknown origin are read-only until their originating clinic is verified and assigned.
+
+Completed certificates uploaded to the clinical vaccine folder in the configured user
+bucket can be opened through the owner-checked
+`GET /api/v1/pet/{uuid}/vaccinations/{scheduleId}/certificate` endpoint, which returns a
+10-minute signed URL. Other legacy certificate locations are not supported by this
+endpoint. Signed links do not make an already-public bucket private; the bucket policy
+must separately deny public access to clinical files.
+
+---
+
 ### Vaccine schedule reminders
 
 The pet reminder job also processes active, incomplete vaccine schedules due within the
