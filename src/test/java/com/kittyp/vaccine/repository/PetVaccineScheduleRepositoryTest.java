@@ -86,6 +86,9 @@ class PetVaccineScheduleRepositoryTest {
         PetVaccineSchedule completed = save(pet, rabies, LocalDate.of(2026, 1, 1), true, false, true);
         completed.setClinic(a);
         completed.setCompletedDate(LocalDate.of(2026, 3, 1));
+        PetVaccineSchedule olderCompleted = save(pet, other, null, true, false, true);
+        olderCompleted.setCompletedDate(LocalDate.of(2026, 2, 1));
+        save(pet, other, LocalDate.of(2025, 1, 1), false, false, false);
         PetVaccineSchedule unrelated = save(otherPet, other, LocalDate.of(2026, 1, 1), false, false, true);
         unrelated.setClinic(b);
         entityManager.flush();
@@ -100,7 +103,7 @@ class PetVaccineScheduleRepositoryTest {
                 PageRequest.of(0, 1)).getContent().get(0).getId());
         assertEquals(List.of(first.getId()), repository.findParentPage("PAGED-PET", false, "clinic-a",
                 PageRequest.of(0, 10)).stream().map(PetVaccineSchedule::getId).toList());
-        assertEquals(List.of(completed.getId()), repository.findParentPage("PAGED-PET", true, "all",
+        assertEquals(List.of(completed.getId(), olderCompleted.getId()), repository.findParentPage("PAGED-PET", true, "all",
                 PageRequest.of(0, 10)).stream().map(PetVaccineSchedule::getId).toList());
         assertEquals(List.of(rabies.getId()), repository.findOverlappingVaccineIds(
                 "PAGED-PET", List.of(rabies.getId(), other.getId())));
