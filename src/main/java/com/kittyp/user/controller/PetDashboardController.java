@@ -2,9 +2,13 @@ package com.kittyp.user.controller;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -14,7 +18,9 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.kittyp.ai.dao.NutritionPlanDao;
 import com.kittyp.common.constants.ApiUrl;
@@ -23,6 +29,8 @@ import com.kittyp.common.constants.ResponseMessage;
 import com.kittyp.common.dto.ApiResponse;
 import com.kittyp.common.dto.SuccessResponse;
 import com.kittyp.common.exception.CustomException;
+import com.kittyp.common.service.S3StorageService;
+import com.kittyp.common.util.ClinicalObjectKeys;
 import com.kittyp.nutrition.dao.PetFeedingLogDao;
 import com.kittyp.nutrition.enums.FeedingStatus;
 import com.kittyp.user.dao.PetDao;
@@ -32,10 +40,13 @@ import com.kittyp.user.entity.Pet;
 import com.kittyp.user.entity.PetWeightLog;
 import com.kittyp.user.entity.User;
 import com.kittyp.user.models.PetDashboardModel;
+import com.kittyp.user.models.ParentVaccinationModel;
+import com.kittyp.user.models.ParentVaccinationPageModel;
 import com.kittyp.user.models.PetModel;
 import com.kittyp.user.models.PetWeightLogModel;
 import com.kittyp.user.repository.PetWeightLogRepository;
 import com.kittyp.vaccine.dao.PetVaccineScheduleDao;
+import com.kittyp.vaccine.entity.PetVaccineSchedule;
 
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -59,6 +70,7 @@ public class PetDashboardController {
     private final PetVaccineScheduleDao petVaccineScheduleDao;
     private final NutritionPlanDao nutritionPlanDao;
     private final PetFeedingLogDao petFeedingLogDao;
+    private final S3StorageService s3StorageService;
 
     @PostMapping(ApiUrl.PET_WEIGHT)
     @PreAuthorize(KeyConstant.IS_AUTHENTICATED)
@@ -106,6 +118,92 @@ public class PetDashboardController {
         return responseBuilder.buildSuccessResponse(response, ResponseMessage.SUCCESS, HttpStatus.OK);
     }
 
+    @GetMapping(ApiUrl.PET_VACCINATIONS)
+    @PreAuthorize(KeyConstant.IS_AUTHENTICATED)
+    @Transactional(readOnly = true)
+    public ResponseEntity<SuccessResponse<List<ParentVaccinationModel>>> vaccinations(@PathVariable String uuid) {
+        ownedPet(uuid);
+        List<ParentVaccinationModel> vaccines = petVaccineScheduleDao.findByPetUuid(uuid).stream()
+                .map(schedule -> new ParentVaccinationModel(
+                        schedule.getId(),
+                        schedule.getVaccine() == null ? null : schedule.getVaccine().getId(),
+                        schedule.getVaccine() == null ? null : schedule.getVaccine().getName(),
+                        schedule.getDueDate(),
+                        Boolean.TRUE.equals(schedule.getCompleted()),
+                        schedule.getCompletedDate(),
+                        schedule.getClinic() == null ? null : schedule.getClinic().getUuid(),
+                        schedule.getClinic() == null ? null : schedule.getClinic().getName(),
+                        schedule.getCertificateUrl() != null && !schedule.getCertificateUrl().isBlank(),
+                        null))
+                .toList();
+        return responseBuilder.buildSuccessResponse(vaccines, ResponseMessage.SUCCESS, HttpStatus.OK);
+    }
+
+    @GetMapping(ApiUrl.PET_VACCINATIONS_PAGE)
+    @PreAuthorize(KeyConstant.IS_AUTHENTICATED)
+    @Transactional(readOnly = true)
+    public ResponseEntity<SuccessResponse<ParentVaccinationPageModel>> vaccinationPage(
+            @PathVariable String uuid, @RequestParam boolean completed,
+            @RequestParam(defaultValue = "all") String clinic,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int size) {
+        ownedPet(uuid);
+        if (page < 1 || size < 1 || size > 50 || (long) (page - 1) * size > Integer.MAX_VALUE
+                || clinic.isBlank()) {
+            throw new CustomException("Invalid pagination or clinic filter", HttpStatus.BAD_REQUEST);
+        }
+        Page<PetVaccineSchedule> schedules = petVaccineScheduleDao.findParentPage(
+                uuid, completed, clinic, PageRequest.of(page - 1, size));
+        List<Long> vaccineIds = schedules.getContent().stream()
+                .filter(s -> !completed && s.getClinic() != null && s.getVaccine() != null)
+                .map(s -> s.getVaccine().getId()).distinct().toList();
+        Set<Long> overlaps = vaccineIds.isEmpty() ? Set.of()
+                : Set.copyOf(petVaccineScheduleDao.findOverlappingVaccineIds(uuid, vaccineIds));
+        List<ParentVaccinationModel> records = schedules.getContent().stream()
+                .map(s -> new ParentVaccinationModel(
+                        s.getId(), s.getVaccine() == null ? null : s.getVaccine().getId(),
+                        s.getVaccine() == null ? null : s.getVaccine().getName(), s.getDueDate(),
+                        Boolean.TRUE.equals(s.getCompleted()), s.getCompletedDate(),
+                        s.getClinic() == null ? null : s.getClinic().getUuid(),
+                        s.getClinic() == null ? null : s.getClinic().getName(),
+                        s.getCertificateUrl() != null && !s.getCertificateUrl().isBlank(),
+                        !completed && s.getClinic() != null && s.getVaccine() != null
+                                && overlaps.contains(s.getVaccine().getId())))
+                .toList();
+        List<ParentVaccinationPageModel.ClinicOption> clinics = petVaccineScheduleDao.findParentClinics(uuid);
+        ParentVaccinationPageModel result = new ParentVaccinationPageModel(
+                records, page, schedules.getTotalPages(), schedules.getTotalElements(), clinics);
+        return responseBuilder.buildSuccessResponse(result, ResponseMessage.SUCCESS, HttpStatus.OK);
+    }
+
+    @GetMapping(ApiUrl.PET_VACCINATION_CERTIFICATE)
+    @PreAuthorize(KeyConstant.IS_AUTHENTICATED)
+    @Transactional(readOnly = true)
+    public ResponseEntity<SuccessResponse<String>> vaccinationCertificate(
+            @PathVariable String uuid, @PathVariable Long scheduleId) {
+        Pet pet = ownedPet(uuid);
+        PetVaccineSchedule schedule = petVaccineScheduleDao.findById(scheduleId)
+                .orElseThrow(() -> new CustomException("Vaccination not found", HttpStatus.NOT_FOUND));
+        if (!Boolean.TRUE.equals(schedule.getIsActive()) || schedule.getPet() == null
+                || !pet.getUuid().equals(schedule.getPet().getUuid())
+                || !Boolean.TRUE.equals(schedule.getCompleted())
+                || schedule.getCertificateUrl() == null || schedule.getCertificateUrl().isBlank()) {
+            throw new CustomException("Vaccination certificate not found", HttpStatus.NOT_FOUND);
+        }
+        String key = s3StorageService.userObjectKeyFromUrl(schedule.getCertificateUrl());
+        String[] parts = key.split("/");
+        if (parts.length < 7 || !"clinical".equals(parts[0])
+                || !ClinicalObjectKeys.safePublicId(uuid).equals(parts[2])
+                || !"vaccines".equals(parts[3])
+                || java.util.Arrays.stream(parts).anyMatch(part -> part.isBlank() || ".".equals(part) || "..".equals(part))
+                || (schedule.getClinic() != null
+                        && !ClinicalObjectKeys.safePublicId(schedule.getClinic().getUuid()).equals(parts[1]))) {
+            throw new CustomException("Certificate location is not supported", HttpStatus.BAD_REQUEST);
+        }
+        String url = s3StorageService.presignedUserObjectUrl(key, Duration.ofMinutes(10)).toString();
+        return responseBuilder.buildSuccessResponse(url, ResponseMessage.SUCCESS, HttpStatus.OK);
+    }
+
     private Pet ownedPet(String petUuid) {
         String email = SecurityContextHolder.getContext().getAuthentication().getName();
         User authenticatedUser = userDao.userByEmail(email);
@@ -121,9 +219,7 @@ public class PetDashboardController {
     }
 
     private List<PetDashboardModel.VaccineDueModel> vaccineDues(String petUuid, LocalDate today) {
-        return petVaccineScheduleDao.findByPetUuid(petUuid).stream()
-                .filter(schedule -> !Boolean.TRUE.equals(schedule.getCompleted()))
-                .filter(schedule -> schedule.getDueDate() != null && !schedule.getDueDate().isAfter(today))
+        return petVaccineScheduleDao.findPetDues(petUuid, today).stream()
                 .map(schedule -> new PetDashboardModel.VaccineDueModel(schedule.getVaccine().getName(), schedule.getDueDate()))
                 .toList();
     }

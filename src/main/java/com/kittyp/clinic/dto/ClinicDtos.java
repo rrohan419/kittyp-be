@@ -178,10 +178,10 @@ public final class ClinicDtos {
         }
 
         public record VaccineScheduleModel(Long id, Long vaccineMasterId, String vaccineName, LocalDate dueDate, Boolean completed,
-                        LocalDate completedDate, String certificateUrl) {
+                        LocalDate completedDate, String certificateUrl, String clinicUuid, String clinicName) {
                 public VaccineScheduleModel(Long id, String vaccineName, LocalDate dueDate, Boolean completed,
                                 LocalDate completedDate) {
-                        this(id, null, vaccineName, dueDate, completed, completedDate, null);
+                        this(id, null, vaccineName, dueDate, completed, completedDate, null, null, null);
                 }
         }
 

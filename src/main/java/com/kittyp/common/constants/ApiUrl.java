@@ -131,6 +131,9 @@ public class ApiUrl {
 	public static final String PET_WEIGHT = PET_BY_UUID + "/weight";
 	public static final String PET_WEIGHT_HISTORY = PET_BY_UUID + "/weight-history";
 	public static final String PET_DASHBOARD = PET_BY_UUID + "/dashboard";
+	public static final String PET_VACCINATIONS = PET_BY_UUID + "/vaccinations";
+	public static final String PET_VACCINATIONS_PAGE = PET_VACCINATIONS + "/page";
+	public static final String PET_VACCINATION_CERTIFICATE = PET_VACCINATIONS + "/{scheduleId}/certificate";
 
 	// nutrition controller
 	public static final String NUTRITION_PET_BASE_URL = "/nutrition/pets";

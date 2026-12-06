@@ -8,10 +8,19 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 
 import com.kittyp.vaccine.entity.PetVaccineSchedule;
+import com.kittyp.user.models.ParentVaccinationPageModel;
 
 public interface PetVaccineScheduleDao {
 
     List<PetVaccineSchedule> findByPetUuid(String petUuid);
+
+    List<PetVaccineSchedule> findPetDues(String petUuid, LocalDate today);
+
+    Page<PetVaccineSchedule> findParentPage(String petUuid, boolean completed, String clinic, Pageable pageable);
+
+    List<ParentVaccinationPageModel.ClinicOption> findParentClinics(String petUuid);
+
+    List<Long> findOverlappingVaccineIds(String petUuid, List<Long> vaccineIds);
 
     List<PetVaccineSchedule> findDueOnOrBefore(LocalDate date);
 
