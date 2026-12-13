@@ -46,7 +46,9 @@ public interface UserService {
 	UserDetailsModel updateUserProfile(String userUuid, String profilePictureUrl);
 
 	FcmTokenModel updateUserFcmToken(String email, String fcmToken, HttpServletRequest request);
+	void deactivateUserFcmToken(String email, String fcmToken);
 
 	/** Returns whether at least one device token was submitted for delivery. */
 	boolean sendPushNotification(String email, String title, String body);
+	boolean sendPushNotification(String email, String title, String body, String url);
 }

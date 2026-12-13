@@ -214,6 +214,13 @@ public class ClinicInventoryStockSupport {
                 InventoryReservationStatus.ACTIVE, LocalDateTime.now()));
     }
 
+    /** Reservation-aware item stock summary used by reads and operational alerts. */
+    public ItemStock summarize(ClinicInventoryItem item, List<ClinicInventoryBatch> batches, LocalDate today) {
+        return summarize(item, batches, today, heldByBatch(item),
+                reservationRepository.sumActiveWithoutBatch(item.getUuid(),
+                        InventoryReservationStatus.ACTIVE, LocalDateTime.now()));
+    }
+
     /** Moves any quantity not backed by batches into the review-required legacy batch. */
     public void ensureLegacyBatch(ClinicInventoryItem item, List<ClinicInventoryBatch> batches) {
         int physical = item.getQuantity() == null ? 0 : item.getQuantity();

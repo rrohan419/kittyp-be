@@ -119,9 +119,8 @@ import com.kittyp.health.dao.HealthEventDao;
 import com.kittyp.health.entity.HealthEvent;
 import com.kittyp.health.enums.HealthEventStatus;
 import com.kittyp.health.enums.HealthEventType;
-import com.kittyp.notification.entity.NotificationLog;
 import com.kittyp.notification.enums.NotificationType;
-import com.kittyp.notification.repository.NotificationLogRepository;
+import com.kittyp.notification.service.InAppNotificationService;
 import com.kittyp.notification.service.Msg91OtpVerifyService;
 import com.kittyp.notification.service.WhatsappOtpService;
 import com.kittyp.notification.service.AutomationMessageBridge;
@@ -173,7 +172,7 @@ public class ClinicServiceImpl implements ClinicService {
     private final HealthEventDao healthEventDao;
     private final PetVaccineScheduleDao petVaccineScheduleDao;
     private final VaccineMasterRepository vaccineMasterRepository;
-    private final NotificationLogRepository notificationLogRepository;
+    private final InAppNotificationService notificationService;
     private final UserDao userDao;
     private final PetDao petDao;
     private final ZeptoMailService zeptoMailService;
@@ -1412,12 +1411,10 @@ public class ClinicServiceImpl implements ClinicService {
         if (notifyUser != null) {
             Runnable persist = () -> {
                 try {
-                    notificationLogRepository.save(NotificationLog.builder()
-                            .user(notifyUser)
-                            .type(NotificationType.CLINIC_DOCTOR_INVITE_RESPONSE)
-                            .payload(payload)
-                            .sentAt(LocalDateTime.now())
-                            .build());
+                    notificationService.publish(notifyUser, null,
+                            NotificationType.CLINIC_DOCTOR_INVITE_RESPONSE,
+                            "Clinic invitation updated", payload, "/clinic/doctors",
+                            Map.of("inviteId", invite.getUuid()));
                 } catch (Exception e) {
                     log.warn("Failed to log clinic invite response notification: {}", e.getMessage());
                 }
@@ -3019,9 +3016,9 @@ public class ClinicServiceImpl implements ClinicService {
             throw new CustomException("Owner has no KittyP account to notify — share the alert manually",
                     HttpStatus.BAD_REQUEST);
         }
-        notificationLogRepository
-                .save(NotificationLog.builder().user(owner).pet(pet).type(NotificationType.VACCINATION_DUE)
-                        .payload(alert.message()).sentAt(LocalDateTime.now()).build());
+        notificationService.publish(owner, pet, NotificationType.VACCINATION_DUE,
+                "Vaccination reminder", alert.message(), "/pets/" + pet.getUuid(),
+                Map.of("alertId", alertId));
     }
 
     @Override

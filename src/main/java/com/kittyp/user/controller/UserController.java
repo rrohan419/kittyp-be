@@ -11,6 +11,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -29,6 +30,7 @@ import com.kittyp.common.model.PaginationModel;
 import com.kittyp.clinic.dto.ClinicDtos.ClinicModel;
 import com.kittyp.clinic.service.ClinicService;
 import com.kittyp.user.dto.UserDetailDto;
+import com.kittyp.user.dto.FcmTokenUpdateDto;
 import com.kittyp.user.dto.ProfileOtpSendRequest;
 import com.kittyp.user.dto.ProfileOtpVerifyRequest;
 import com.kittyp.user.dto.ProfilePictureUpdateDto;
@@ -167,6 +169,24 @@ public class UserController {
 
         String email = SecurityContextHolder.getContext().getAuthentication().getName();
         FcmTokenModel response = userService.updateUserFcmToken(email, fcmToken, request);
+        return responseBuilder.buildSuccessResponse(response, ResponseMessage.SUCCESS, HttpStatus.OK);
+    }
+
+    @DeleteMapping("/user/fcm-token")
+    @PreAuthorize(KeyConstant.IS_AUTHENTICATED)
+    public ResponseEntity<Void> removeFcmToken(@Valid @RequestBody FcmTokenUpdateDto request) {
+        String email = SecurityContextHolder.getContext().getAuthentication().getName();
+        userService.deactivateUserFcmToken(email, request.token());
+        return ResponseEntity.noContent().build();
+    }
+
+    @PatchMapping("/user/fcm-token")
+    @PreAuthorize(KeyConstant.IS_AUTHENTICATED)
+    public ResponseEntity<SuccessResponse<FcmTokenModel>> addFcmToken(
+            @Valid @RequestBody FcmTokenUpdateDto request,
+            HttpServletRequest servletRequest) {
+        String email = SecurityContextHolder.getContext().getAuthentication().getName();
+        FcmTokenModel response = userService.updateUserFcmToken(email, request.token(), servletRequest);
         return responseBuilder.buildSuccessResponse(response, ResponseMessage.SUCCESS, HttpStatus.OK);
     }
 

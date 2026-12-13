@@ -25,7 +25,7 @@ public class FirebaseConfig {
     private String firebaseServiceAccountInfoJson;
 
     @PostConstruct
-    public void initialize() throws IOException {
+    public void initialize() {
         if (firebaseServiceAccountInfoJson == null || firebaseServiceAccountInfoJson.isBlank()) {
             log.warn("Firebase service account not configured; push notifications disabled");
             return;
@@ -34,15 +34,18 @@ public class FirebaseConfig {
         // Replace escaped \n with real newlines
         firebaseServiceAccountInfoJson = firebaseServiceAccountInfoJson.replace("\\n", "\n");
 
-        InputStream serviceAccount = new ByteArrayInputStream(
-                firebaseServiceAccountInfoJson.getBytes(StandardCharsets.UTF_8));
+        try (InputStream serviceAccount = new ByteArrayInputStream(
+                firebaseServiceAccountInfoJson.getBytes(StandardCharsets.UTF_8))) {
+            FirebaseOptions options = FirebaseOptions.builder()
+                    .setCredentials(GoogleCredentials.fromStream(serviceAccount))
+                    .build();
 
-        FirebaseOptions options = FirebaseOptions.builder()
-                .setCredentials(GoogleCredentials.fromStream(serviceAccount))
-                .build();
-
-        if (FirebaseApp.getApps().isEmpty()) {
-            FirebaseApp.initializeApp(options);
+            if (FirebaseApp.getApps().isEmpty()) {
+                FirebaseApp.initializeApp(options);
+            }
+        } catch (IOException | RuntimeException e) {
+            // Push is best effort; invalid or unavailable credentials must not prevent app startup.
+            log.error("Firebase initialization failed; push notifications disabled: {}", e.getMessage());
         }
     }
 }

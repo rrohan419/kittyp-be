@@ -10,8 +10,9 @@ import org.springframework.stereotype.Service;
 
 import com.google.firebase.messaging.FirebaseMessaging;
 import com.google.firebase.messaging.FirebaseMessagingException;
+import com.google.firebase.messaging.MessagingErrorCode;
 import com.google.firebase.messaging.Message;
-import com.google.firebase.messaging.Notification;
+import com.google.firebase.FirebaseApp;
 import com.kittyp.common.constants.AppConstant;
 import com.kittyp.user.dao.UserFcmTokenDao;
 
@@ -32,21 +33,25 @@ public class FcmPushNotificationServiceImpl implements FcmPushNotificationServic
      * @param body     Notification body
      */
     @Override
-    public void sendPushNotification(String fcmToken, String title, String body) {
+    public void sendPushNotification(String fcmToken, String title, String body, String url) {
+        if (fcmToken == null || fcmToken.isBlank()) {
+            return;
+        }
+        if (FirebaseApp.getApps().isEmpty()) {
+            log.debug("Firebase is unavailable; skipping push delivery");
+            return;
+        }
         try {
-
             Map<String, String> data = new HashMap<>();
-            data.put("url", "/offers"); // This will be used by service worker for navigation
-            data.put("click_action", "FLUTTER_NOTIFICATION_CLICK"); // optional, keeps compatibility
+            data.put("title", title == null ? "KittyP notification" : title);
+            data.put("body", body == null ? "" : body);
+            data.put("url", url == null || url.isBlank() ? "/notifications" : url);
+            data.put("click_action", "FLUTTER_NOTIFICATION_CLICK");
             data.put("icon", AppConstant.KITTYP_PUSH_NOTIFICATION_LOGO);
 
+            // Data-only delivery avoids browser/OS auto-display plus a service-worker display duplicate.
             Message message = Message.builder()
                     .setToken(fcmToken)
-                    .setNotification(Notification.builder()
-                            .setTitle(title)
-                            .setBody(body)
-                            .setImage(AppConstant.KITTYP_PUSH_NOTIFICATION_LOGO)
-                            .build())
                     .putAllData(data)
                     .build();
 
@@ -54,12 +59,7 @@ public class FcmPushNotificationServiceImpl implements FcmPushNotificationServic
             log.info("Push notification sent successfully: {}", response);
 
         } catch (FirebaseMessagingException e) {
-            if ("registration-token-not-registered".equals(e.getErrorCode())) {
-                log.warn("Invalid FCM token, removing: {}", fcmToken);
-                fcmTokenDao.deleteByToken(fcmToken);
-            } else {
-                log.error("Error sending FCM push notification: {}", e.getMessage(), e);
-            }
+            handleMessagingFailure(e, fcmToken);
             // Prevent 500 by not rethrowing
         } catch (Exception e) {
             log.error("Unexpected error while sending FCM push notification: {}", e.getMessage(), e);
@@ -67,10 +67,73 @@ public class FcmPushNotificationServiceImpl implements FcmPushNotificationServic
     }
 
     @Override
-    public void sendNotificationToUser(List<String> fcmTokens, String title, String body) {
+    public void sendNotificationToUser(List<String> fcmTokens, String title, String body, String url) {
+        sendNotificationToUser(fcmTokens, title, body, url, null);
+    }
+
+    @Override
+    public void sendNotificationToUser(
+            List<String> fcmTokens, String title, String body, String url, String notificationId) {
+        if (fcmTokens == null) {
+            return;
+        }
         for (String token : fcmTokens) {
-            sendPushNotification(token, title, body);
+            sendPushNotification(token, title, body, url, notificationId);
         }
     }
 
+    private void sendPushNotification(
+            String fcmToken, String title, String body, String url, String notificationId) {
+        if (notificationId == null || notificationId.isBlank()) {
+            sendPushNotification(fcmToken, title, body, url);
+            return;
+        }
+        sendPushNotificationWithData(fcmToken, title, body, url, notificationId);
+    }
+
+    private void sendPushNotificationWithData(
+            String fcmToken, String title, String body, String url, String notificationId) {
+        if (fcmToken == null || fcmToken.isBlank() || FirebaseApp.getApps().isEmpty()) {
+            return;
+        }
+        try {
+            Message message = Message.builder()
+                    .setToken(fcmToken)
+                    .putAllData(pushData(title, body, url, notificationId))
+                    .build();
+            FirebaseMessaging.getInstance().send(message);
+        } catch (FirebaseMessagingException e) {
+            handleMessagingFailure(e, fcmToken);
+        } catch (Exception e) {
+            log.error("Unexpected error while sending FCM push notification: {}", e.getMessage(), e);
+        }
+    }
+
+    private static Map<String, String> pushData(
+            String title, String body, String url, String notificationId) {
+        Map<String, String> data = new HashMap<>();
+        data.put("title", title == null ? "KittyP notification" : title);
+        data.put("body", body == null ? "" : body);
+        data.put("url", url == null || url.isBlank() ? "/notifications" : url);
+        data.put("click_action", "FLUTTER_NOTIFICATION_CLICK");
+        data.put("icon", AppConstant.KITTYP_PUSH_NOTIFICATION_LOGO);
+        if (notificationId != null && !notificationId.isBlank()) {
+            data.put("notificationId", notificationId);
+        }
+        return data;
+    }
+
+    private void handleMessagingFailure(FirebaseMessagingException e, String fcmToken) {
+        MessagingErrorCode code = e.getMessagingErrorCode();
+        if (code == MessagingErrorCode.UNREGISTERED || code == MessagingErrorCode.INVALID_ARGUMENT) {
+            log.warn("Invalid FCM token, removing: {}", fcmToken);
+            try {
+                fcmTokenDao.deleteByToken(fcmToken);
+            } catch (Exception cleanupError) {
+                log.warn("Could not remove invalid FCM token: {}", cleanupError.getMessage());
+            }
+        } else {
+            log.warn("Error sending FCM push notification code={}: {}", code, e.getMessage());
+        }
+    }
 }

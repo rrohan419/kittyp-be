@@ -16,6 +16,8 @@ import jakarta.persistence.LockModeType;
 public interface ClinicInventoryItemRepository extends JpaRepository<ClinicInventoryItem, Long>,
         JpaSpecificationExecutor<ClinicInventoryItem> {
 
+    List<ClinicInventoryItem> findByClinic_IdAndIsActiveTrue(Long clinicId);
+
     List<ClinicInventoryItem> findByClinic_IdAndIsActiveTrueAndCategoryIgnoreCaseOrderByNameAsc(Long clinicId,
             String category);
 

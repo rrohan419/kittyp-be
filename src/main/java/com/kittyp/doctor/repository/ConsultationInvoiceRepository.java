@@ -56,6 +56,17 @@ public interface ConsultationInvoiceRepository extends JpaRepository<Consultatio
 
     Page<ConsultationInvoice> findAllByClinic_IdOrderByCreatedAtDesc(Long clinicId, Pageable pageable);
 
+    @Query("""
+            SELECT i FROM ConsultationInvoice i
+            WHERE i.clinic.id = :clinicId
+              AND lower(i.invoiceNumber) LIKE lower(concat('%', :invoiceNumber, '%'))
+            ORDER BY i.createdAt DESC
+            """)
+    Page<ConsultationInvoice> searchForClinic(
+            @Param("clinicId") Long clinicId,
+            @Param("invoiceNumber") String invoiceNumber,
+            Pageable pageable);
+
     List<ConsultationInvoice> findAllByDoctor_IdAndClinic_IdOrderByCreatedAtDesc(Long doctorId, Long clinicId);
 
     Page<ConsultationInvoice> findAllByDoctor_IdAndClinic_IdOrderByCreatedAtDesc(
@@ -71,11 +82,50 @@ public interface ConsultationInvoiceRepository extends JpaRepository<Consultatio
 
     @Query("""
             SELECT i FROM ConsultationInvoice i
+            LEFT JOIN i.clinic c
+            WHERE i.doctor.id = :doctorId
+              AND (c IS NULL OR c.owner.id = :doctorId)
+              AND lower(i.invoiceNumber) LIKE lower(concat('%', :invoiceNumber, '%'))
+            ORDER BY i.createdAt DESC
+            """)
+    Page<ConsultationInvoice> searchPersonalPracticeForDoctor(
+            @Param("doctorId") Long doctorId,
+            @Param("invoiceNumber") String invoiceNumber,
+            Pageable pageable);
+
+    @Query("""
+            SELECT i FROM ConsultationInvoice i
             WHERE i.doctor.id = :doctorId
               AND (i.clinic.id = :clinicId OR i.clinic IS NULL)
             """)
     Page<ConsultationInvoice> findByDoctorAndClinicOrUnscoped(
             @Param("doctorId") Long doctorId, @Param("clinicId") Long clinicId, Pageable pageable);
+
+    @Query("""
+            SELECT i FROM ConsultationInvoice i
+            WHERE i.doctor.id = :doctorId
+              AND (i.clinic.id = :clinicId OR i.clinic IS NULL)
+              AND lower(i.invoiceNumber) LIKE lower(concat('%', :invoiceNumber, '%'))
+            ORDER BY i.createdAt DESC
+            """)
+    Page<ConsultationInvoice> searchByDoctorAndClinicOrUnscoped(
+            @Param("doctorId") Long doctorId,
+            @Param("clinicId") Long clinicId,
+            @Param("invoiceNumber") String invoiceNumber,
+            Pageable pageable);
+
+    @Query("""
+            SELECT i FROM ConsultationInvoice i
+            WHERE i.doctor.id = :doctorId
+              AND i.clinic.id = :clinicId
+              AND lower(i.invoiceNumber) LIKE lower(concat('%', :invoiceNumber, '%'))
+            ORDER BY i.createdAt DESC
+            """)
+    Page<ConsultationInvoice> searchByDoctorAndClinic(
+            @Param("doctorId") Long doctorId,
+            @Param("clinicId") Long clinicId,
+            @Param("invoiceNumber") String invoiceNumber,
+            Pageable pageable);
 
     Optional<ConsultationInvoice> findByUuidAndClinic_Id(String uuid, Long clinicId);
 

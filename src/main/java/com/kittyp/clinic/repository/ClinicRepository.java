@@ -17,6 +17,8 @@ public interface ClinicRepository extends JpaRepository<Clinic, Long> {
 
     Clinic findByUuid(String uuid);
 
+    List<Clinic> findByIsActiveTrue();
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT c FROM Clinic c WHERE c.id = :clinicId")
     java.util.Optional<Clinic> lockById(@Param("clinicId") Long clinicId);

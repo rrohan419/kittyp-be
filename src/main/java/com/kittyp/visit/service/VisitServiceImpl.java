@@ -62,9 +62,8 @@ import com.kittyp.health.dao.HealthEventDao;
 import com.kittyp.health.entity.HealthEvent;
 import com.kittyp.health.enums.HealthEventStatus;
 import com.kittyp.health.enums.HealthEventType;
-import com.kittyp.notification.entity.NotificationLog;
 import com.kittyp.notification.enums.NotificationType;
-import com.kittyp.notification.repository.NotificationLogRepository;
+import com.kittyp.notification.service.InAppNotificationService;
 import com.kittyp.notification.service.OutboundMessageService;
 import com.kittyp.user.dao.UserDao;
 import com.kittyp.user.entity.Pet;
@@ -74,7 +73,6 @@ import com.kittyp.user.repository.PetWeightLogRepository;
 import com.kittyp.user.repository.PetsRepository;
 import com.kittyp.user.repository.UserRepository;
 import com.kittyp.user.service.PetAccessGuard;
-import com.kittyp.user.service.UserService;
 import com.kittyp.visit.dao.VisitDao;
 import com.kittyp.visit.dto.VisitDtos.AttendedPatientModel;
 import com.kittyp.visit.dto.VisitDtos.ParentBookingCreateRequest;
@@ -123,12 +121,11 @@ public class VisitServiceImpl implements VisitService {
     private final UserDao userDao;
     private final ClinicOwnerUserLinkService clinicOwnerUserLinkService;
     private final HealthEventDao healthEventDao;
-    private final NotificationLogRepository notificationLogRepository;
+    private final InAppNotificationService notificationService;
     private final BookingRepository bookingRepository;
     private final DoctorReviewRepository doctorReviewRepository;
     private final DoctorAvailabilityRepository doctorAvailabilityRepository;
     private final PetAccessGuard petAccessGuard;
-    private final UserService userService;
     private final OutboundMessageService outboundMessageService;
     private final ObjectMapper objectMapper;
     private final ParentBookingEnrollmentService parentBookingEnrollmentService;
@@ -606,22 +603,10 @@ public class VisitServiceImpl implements VisitService {
 
         Runnable notify = () -> {
             try {
-                notificationLogRepository.save(NotificationLog.builder()
-                        .user(doctorUser)
-                        .pet(pet)
-                        .type(NotificationType.BOOKING_CREATED)
-                        .payload(body)
-                        .sentAt(LocalDateTime.now())
-                        .build());
+                notificationService.publish(doctorUser, pet, NotificationType.BOOKING_CREATED,
+                        title, body, "/doctor/appointments", Map.of("bookingId", booking.getUuid()));
             } catch (Exception e) {
                 log.warn("Failed to log booking notification: {}", e.getMessage());
-            }
-            try {
-                if (doctorUser.getEmail() != null) {
-                    userService.sendPushNotification(doctorUser.getEmail(), title, body);
-                }
-            } catch (Exception e) {
-                log.warn("Failed to push booking notification: {}", e.getMessage());
             }
             try {
                 String phone = doctor.getPhoneNumber() != null ? doctor.getPhoneNumber() : doctorUser.getPhoneNumber();
@@ -1681,13 +1666,9 @@ public class VisitServiceImpl implements VisitService {
 
         Runnable persist = () -> {
             try {
-                notificationLogRepository.save(NotificationLog.builder()
-                        .user(doctorUser)
-                        .pet(pet)
-                        .type(NotificationType.CLINIC_VISIT_ASSIGNED)
-                        .payload(payload)
-                        .sentAt(LocalDateTime.now())
-                        .build());
+                notificationService.publish(doctorUser, pet, NotificationType.CLINIC_VISIT_ASSIGNED,
+                        "New patient assigned", payload, "/doctor/patients",
+                        Map.of("visitId", visit.getUuid()));
             } catch (Exception e) {
                 log.warn("Failed to notify doctor of patient assignment: {}", e.getMessage());
             }

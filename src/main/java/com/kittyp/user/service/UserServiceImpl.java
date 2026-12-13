@@ -572,6 +572,7 @@ public class UserServiceImpl implements UserService {
 	}
 
 	@Override
+	@org.springframework.transaction.annotation.Transactional
 	public FcmTokenModel updateUserFcmToken(String email, String fcmToken, HttpServletRequest request) {
     User user = userDao.userByEmail(email);
     if (user == null) {
@@ -579,30 +580,13 @@ public class UserServiceImpl implements UserService {
         throw new CustomException("User not found", HttpStatus.NOT_FOUND);
     }
 
-    // Fetch all tokens for user
-    List<UserFcmToken> userTokens = fcmTokenDao.findByUser(user);
-
-    UserFcmToken currentToken = null;
-
-    // Check if token already exists
-    for (UserFcmToken token : userTokens) {
-        if (token.getToken().equals(fcmToken)) {
-            currentToken = token;
-        }
-
-        // Deactivate all tokens
-        if (Boolean.TRUE.equals(token.getIsActive())) {
-            token.setActive(Boolean.FALSE);
-            fcmTokenDao.savFcmToken(token);
-        }
-    }
-
-    // If token exists, just mark it active
+    UserFcmToken currentToken = fcmTokenDao.findByToken(fcmToken).orElse(null);
     if (currentToken != null) {
+        currentToken.setUser(user);
         currentToken.setActive(Boolean.TRUE);
-        fcmTokenDao.savFcmToken(currentToken);
-        logger.info("Activated existing FCM token for user: {}", email);
-        return new FcmTokenModel(currentToken.getToken());
+        UserFcmToken savedToken = fcmTokenDao.savFcmToken(currentToken);
+        logger.info("Registered existing FCM token for user: {}", email);
+        return new FcmTokenModel(savedToken.getToken());
     }
 
     // If token does not exist, create new
@@ -627,14 +611,40 @@ public class UserServiceImpl implements UserService {
     return new FcmTokenModel(savedToken.getToken());
 }
 
+	@Override
+	@org.springframework.transaction.annotation.Transactional
+	public void deactivateUserFcmToken(String email, String fcmToken) {
+		User user = userDao.userByEmail(email);
+		if (user == null || !org.springframework.util.StringUtils.hasText(fcmToken)) {
+			return;
+		}
+		fcmTokenDao.findByToken(fcmToken)
+				.filter(token -> token.getUser() != null
+						&& token.getUser().getId() != null
+						&& token.getUser().getId().equals(user.getId()))
+				.ifPresent(token -> {
+					token.setActive(Boolean.FALSE);
+					fcmTokenDao.savFcmToken(token);
+				});
+	}
+
 
 	@Override
 	public boolean sendPushNotification(String email, String title, String body) {
+		return sendPushNotification(email, title, body, "/notifications");
+	}
+
+	@Override
+	public boolean sendPushNotification(String email, String title, String body, String url) {
 		User user = userDao.userByEmail(email);
-		List<UserFcmToken> fcmTokens = fcmTokenDao.findByUser(user);
+		if (user == null) {
+			logger.debug("Push delivery skipped because user was not found");
+			return false;
+		}
+		List<UserFcmToken> fcmTokens = fcmTokenDao.findActiveByUser(user);
 		if (fcmTokens != null && !fcmTokens.isEmpty()) {
 			List<String> fcmTokensList = fcmTokens.stream().map(UserFcmToken::getToken).toList();
-			fcmPushNotificationService.sendNotificationToUser(fcmTokensList, title, body);
+			fcmPushNotificationService.sendNotificationToUser(fcmTokensList, title, body, url);
 			return true;
 		}
 		return false;
