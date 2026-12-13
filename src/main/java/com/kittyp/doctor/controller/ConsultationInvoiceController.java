@@ -59,10 +59,12 @@ public class ConsultationInvoiceController {
     @PreAuthorize(KeyConstant.IS_ROLE_DOCTOR)
     public ResponseEntity<SuccessResponse<PaginationModel<ConsultationInvoice>>> myInvoices(
             @RequestParam(required = false) String clinicUuid,
+            @RequestParam(required = false) String invoiceNumber,
             @RequestParam(defaultValue = KeyConstant.PAGE_NUMBER) Integer pageNumber,
             @RequestParam(defaultValue = KeyConstant.PAGE_SIZE) Integer pageSize) {
         return responseBuilder.buildSuccessResponse(
-                treatmentInvoiceService.pageForDoctor(currentUser(), clinicUuid, pageNumber, pageSize),
+                treatmentInvoiceService.pageForDoctor(
+                        currentUser(), clinicUuid, invoiceNumber, pageNumber, pageSize),
                 ResponseMessage.SUCCESS, HttpStatus.OK);
     }
 

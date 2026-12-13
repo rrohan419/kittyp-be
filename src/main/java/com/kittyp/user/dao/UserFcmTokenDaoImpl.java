@@ -32,6 +32,26 @@ public class UserFcmTokenDaoImpl implements UserFcmTokenDao{
     }
 
     @Override
+    public List<UserFcmToken> findActiveByUser(User user) {
+        try {
+            return fcmTokenRepository.findByActiveTrueAndUser(user);
+        } catch (Exception e) {
+            throw new CustomException(env.getProperty(ExceptionConstant.ERROR_DATABASE_OPERATION),
+                    HttpStatus.INTERNAL_SERVER_ERROR);
+        }
+    }
+
+    @Override
+    public Optional<UserFcmToken> findByToken(String token) {
+        try {
+            return fcmTokenRepository.findByToken(token);
+        } catch (Exception e) {
+            throw new CustomException(env.getProperty(ExceptionConstant.ERROR_DATABASE_OPERATION),
+                    HttpStatus.INTERNAL_SERVER_ERROR);
+        }
+    }
+
+    @Override
     public Optional<UserFcmToken> findByTokenAndUser(String token, User user) {
         try {
 			return fcmTokenRepository.findByTokenAndUser(token, user);

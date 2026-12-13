@@ -18,6 +18,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -542,28 +543,41 @@ public class TreatmentInvoiceService {
         return invoiceRepository.findAllByClinic_IdOrderByCreatedAtDesc(clinic.getId());
     }
 
-    public PaginationModel<ConsultationInvoice> pageForDoctor(User doctor, String clinicUuid, Integer pageNumber,
-            Integer pageSize) {
+    public PaginationModel<ConsultationInvoice> pageForDoctor(User doctor, String clinicUuid, String invoiceNumber,
+            Integer pageNumber, Integer pageSize) {
         Pageable pageable = PaginationSupport.pageable(pageNumber, pageSize, "createdAt");
         if (clinicUuid == null || clinicUuid.isBlank()) {
             return PaginationSupport.fromPage(
-                    invoiceRepository.findPersonalPracticeForDoctor(doctor.getId(), pageable));
+                    StringUtils.hasText(invoiceNumber)
+                            ? invoiceRepository.searchPersonalPracticeForDoctor(
+                                    doctor.getId(), invoiceNumber.trim(), pageable)
+                            : invoiceRepository.findPersonalPracticeForDoctor(doctor.getId(), pageable));
         }
         Clinic clinic = requireClinic(clinicUuid);
         requireDoctorAffiliated(clinic, doctor);
         if (!isOwnedByDoctor(clinic, doctor)) {
             return PaginationSupport.fromPage(
-                    invoiceRepository.findAllByDoctor_IdAndClinic_IdOrderByCreatedAtDesc(
-                            doctor.getId(), clinic.getId(), pageable));
+                    StringUtils.hasText(invoiceNumber)
+                            ? invoiceRepository.searchByDoctorAndClinic(
+                                    doctor.getId(), clinic.getId(), invoiceNumber.trim(), pageable)
+                            : invoiceRepository.findAllByDoctor_IdAndClinic_IdOrderByCreatedAtDesc(
+                                    doctor.getId(), clinic.getId(), pageable));
         }
         return PaginationSupport.fromPage(
-                invoiceRepository.findByDoctorAndClinicOrUnscoped(doctor.getId(), clinic.getId(), pageable));
+                StringUtils.hasText(invoiceNumber)
+                        ? invoiceRepository.searchByDoctorAndClinicOrUnscoped(
+                                doctor.getId(), clinic.getId(), invoiceNumber.trim(), pageable)
+                        : invoiceRepository.findByDoctorAndClinicOrUnscoped(
+                                doctor.getId(), clinic.getId(), pageable));
     }
 
-    public PaginationModel<ConsultationInvoice> pageForClinic(Clinic clinic, Integer pageNumber, Integer pageSize) {
+    public PaginationModel<ConsultationInvoice> pageForClinic(Clinic clinic, String invoiceNumber,
+            Integer pageNumber, Integer pageSize) {
         Pageable pageable = PaginationSupport.pageable(pageNumber, pageSize, "createdAt");
         return PaginationSupport.fromPage(
-                invoiceRepository.findAllByClinic_IdOrderByCreatedAtDesc(clinic.getId(), pageable));
+                StringUtils.hasText(invoiceNumber)
+                        ? invoiceRepository.searchForClinic(clinic.getId(), invoiceNumber.trim(), pageable)
+                        : invoiceRepository.findAllByClinic_IdOrderByCreatedAtDesc(clinic.getId(), pageable));
     }
 
     @Transactional(readOnly = true)

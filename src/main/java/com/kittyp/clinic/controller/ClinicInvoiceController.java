@@ -66,11 +66,12 @@ public class ClinicInvoiceController {
     @PreAuthorize(CLINIC_BILLING)
     public ResponseEntity<SuccessResponse<PaginationModel<ConsultationInvoice>>> list(
             @PathVariable String uuid,
+            @RequestParam(required = false) String invoiceNumber,
             @RequestParam(defaultValue = KeyConstant.PAGE_NUMBER) Integer pageNumber,
             @RequestParam(defaultValue = KeyConstant.PAGE_SIZE) Integer pageSize) {
         Clinic clinic = requireAccessibleClinic(uuid);
         return responseBuilder.buildSuccessResponse(
-                treatmentInvoiceService.pageForClinic(clinic, pageNumber, pageSize),
+                treatmentInvoiceService.pageForClinic(clinic, invoiceNumber, pageNumber, pageSize),
                 ResponseMessage.SUCCESS, HttpStatus.OK);
     }
 

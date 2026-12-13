@@ -1,6 +1,5 @@
 package com.kittyp.notification.service;
 
-import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
@@ -10,12 +9,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.kittyp.common.exception.CustomException;
-import com.kittyp.notification.entity.NotificationLog;
 import com.kittyp.notification.enums.NotificationChannel;
 import com.kittyp.notification.enums.NotificationType;
-import com.kittyp.notification.repository.NotificationLogRepository;
 import com.kittyp.user.entity.Pet;
 import com.kittyp.user.entity.User;
 
@@ -33,8 +29,7 @@ public class OutboundMessageService {
 
     private final WhatsAppService whatsAppService;
     private final KittypWhatsAppMessagingService kittypWhatsAppMessaging;
-    private final NotificationLogRepository notificationLogRepository;
-    private final ObjectMapper objectMapper;
+    private final InAppNotificationService notificationService;
 
     @Value("${whatsapp.invoice-template:invoice}")
     private String invoiceTemplate;
@@ -182,18 +177,8 @@ public class OutboundMessageService {
             log.info("WhatsApp notification sent without linked user type={} channel={}", type, channel);
             return;
         }
-        try {
-            notificationLogRepository.save(NotificationLog.builder()
-                    .user(user)
-                    .pet(pet)
-                    .type(type)
-                    .payload(objectMapper.writeValueAsString(Map.of(
-                            "channel", channel.name(),
-                            "data", payload)))
-                    .sentAt(LocalDateTime.now())
-                    .build());
-        } catch (Exception e) {
-            log.warn("Failed to persist WhatsApp notification log: {}", e.getMessage());
-        }
+        notificationService.audit(user, pet, type, Map.of(
+                "channel", channel.name(),
+                "data", payload));
     }
 }

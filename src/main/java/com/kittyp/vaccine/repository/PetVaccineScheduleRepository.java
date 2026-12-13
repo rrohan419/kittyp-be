@@ -71,6 +71,18 @@ public interface PetVaccineScheduleRepository extends JpaRepository<PetVaccineSc
 
     Page<PetVaccineSchedule> findPageByCompletedFalseAndDueDateLessThanEqualAndIsActiveTrue(LocalDate dueDate, Pageable pageable);
 
+    @EntityGraph(attributePaths = { "pet", "vaccine", "clinic" })
+    @Query("""
+            SELECT s FROM PetVaccineSchedule s
+            WHERE s.clinic.id = :clinicId
+              AND s.isActive = true
+              AND (s.completed = false OR s.completed IS NULL)
+              AND s.dueDate <= :until
+            ORDER BY s.dueDate ASC, s.id ASC
+            """)
+    List<PetVaccineSchedule> findClinicDigestDue(
+            @Param("clinicId") Long clinicId, @Param("until") LocalDate until);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
             SELECT s FROM PetVaccineSchedule s

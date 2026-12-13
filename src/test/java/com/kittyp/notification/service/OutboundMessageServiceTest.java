@@ -23,9 +23,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.kittyp.common.exception.CustomException;
-import com.kittyp.notification.repository.NotificationLogRepository;
 
 @ExtendWith(MockitoExtension.class)
 class OutboundMessageServiceTest {
@@ -35,9 +33,7 @@ class OutboundMessageServiceTest {
     @Mock
     private KittypWhatsAppMessagingService kittypWhatsAppMessaging;
     @Mock
-    private NotificationLogRepository notificationLogRepository;
-
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    private InAppNotificationService notificationService;
 
     @InjectMocks
     private OutboundMessageService outboundMessageService;
@@ -53,7 +49,6 @@ class OutboundMessageServiceTest {
         ReflectionTestUtils.setField(outboundMessageService, "checkupTemplate", "checkup_reminder");
         ReflectionTestUtils.setField(outboundMessageService, "promoTemplate", "promo_offer");
         ReflectionTestUtils.setField(outboundMessageService, "defaultLang", "en");
-        ReflectionTestUtils.setField(outboundMessageService, "objectMapper", objectMapper);
     }
 
     private void stubSenderReady() {
@@ -143,7 +138,7 @@ class OutboundMessageServiceTest {
                 eq("INV.pdf"),
                 eq(List.of("Owner", "Clinic", "Pet", "INV-1", "100.00")));
         verify(whatsAppService, never()).sendTextTemplate(any(), anyString(), anyString(), anyString(), anyList());
-        verify(notificationLogRepository, never()).save(any());
+        verify(notificationService, never()).audit(any(), any(), any(), any());
     }
 
     @Test
