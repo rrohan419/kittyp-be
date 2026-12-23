@@ -207,13 +207,16 @@ public class PetDashboardController {
     private Pet ownedPet(String petUuid) {
         String email = SecurityContextHolder.getContext().getAuthentication().getName();
         User authenticatedUser = userDao.userByEmail(email);
-        User petOwner = userDao.userByPetUuid(petUuid);
-        if (!authenticatedUser.getUuid().equals(petOwner.getUuid())) {
-            throw new CustomException("You are not authorized to access this pet", HttpStatus.FORBIDDEN);
-        }
         Pet pet = petDao.petByUuid(petUuid);
         if (pet == null) {
             throw new CustomException("Pet not found by uuid: " + petUuid, HttpStatus.NOT_FOUND);
+        }
+        User petOwner = userDao.userByPetUuid(petUuid);
+        if (petOwner == null) {
+            throw new CustomException("Pet owner not found for pet: " + petUuid, HttpStatus.NOT_FOUND);
+        }
+        if (!authenticatedUser.getUuid().equals(petOwner.getUuid())) {
+            throw new CustomException("You are not authorized to access this pet", HttpStatus.FORBIDDEN);
         }
         return pet;
     }

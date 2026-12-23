@@ -60,8 +60,8 @@ public class S3StorageService {
                     .build();
             s3Client.putObject(put, RequestBody.fromBytes(pdfBytes));
         } catch (Exception e) {
-            log.error(
-                    "Error generating invoice for order number : " + orderId + " with message ====> " + e.getMessage());
+            log.error("Error uploading invoice for order number {}: {}", orderId, e.getMessage());
+            throw new CustomException("Failed to upload invoice PDF", HttpStatus.INTERNAL_SERVER_ERROR, e);
         }
 
         return key;

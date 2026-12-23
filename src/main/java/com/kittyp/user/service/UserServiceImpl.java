@@ -421,6 +421,7 @@ public class UserServiceImpl implements UserService {
 		return code + number;
 	}
 
+	@Transactional
 	@Override
 	public boolean updatePassword(UpdatePasswordDto updatePasswordDto) {
 		User user;

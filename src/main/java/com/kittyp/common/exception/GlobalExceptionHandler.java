@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
-import javax.naming.AuthenticationException;
+import org.springframework.security.core.AuthenticationException;
 
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -81,9 +81,10 @@ public class GlobalExceptionHandler {
 	}
 
 	@ExceptionHandler(MaxUploadSizeExceededException.class)
-	public ResponseEntity<ApiError> handleMaxSizeException(MaxUploadSizeExceededException ex) {
-		ApiError response = new ApiError(HttpStatus.INTERNAL_SERVER_ERROR.value(),
-				"File size exceeds the maximum allowed limit.", ex.getMessage(), ex.getLocalizedMessage());
+	public ResponseEntity<ApiError> handleMaxSizeException(MaxUploadSizeExceededException ex, WebRequest request) {
+		String path = extractPath(request);
+		ApiError response = new ApiError(HttpStatus.PAYLOAD_TOO_LARGE.value(),
+				"File size exceeds the maximum allowed limit.", "Uploaded file exceeds maximum allowed size", path);
 		return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE).body(response);
 	}
 
@@ -141,8 +142,8 @@ public class GlobalExceptionHandler {
 	public ResponseEntity<ApiError> handleAuthenticationException(AuthenticationException ex, WebRequest request) {
 
 		String path = extractPath(request);
-		ApiError apiError = new ApiError(HttpStatus.UNAUTHORIZED.value(), "Authentication Failed", ex.getMessage(),
-				path);
+		ApiError apiError = new ApiError(HttpStatus.UNAUTHORIZED.value(), "Authentication Failed",
+				"Authentication failed", path);
 
 		log.error("Authentication exception: {}", ex.getMessage());
 		return new ResponseEntity<>(apiError, HttpStatus.UNAUTHORIZED);
@@ -190,7 +191,7 @@ public class GlobalExceptionHandler {
 
 		String path = extractPath(request);
 		ApiError apiError = new ApiError(HttpStatus.BAD_REQUEST.value(), "Malformed JSON Request",
-				"JSON parse error: " + ex.getMessage(), path);
+				"Request body could not be parsed as valid JSON", path);
 
 		log.error("JSON parse exception: {}", ex.getMessage());
 		return new ResponseEntity<>(apiError, HttpStatus.BAD_REQUEST);
@@ -270,7 +271,7 @@ public class GlobalExceptionHandler {
 	@ExceptionHandler(BadCredentialsException.class)
 	public ResponseEntity<ErrorResponse<Void>> handleBadCredentialsException(BadCredentialsException ex) {
 		
-		return responseBuilder.buildErrorResponse("Invalid username or password", ex.getLocalizedMessage(),
+		return responseBuilder.buildErrorResponse("Invalid username or password", "Invalid username or password",
 				HttpStatus.UNAUTHORIZED, null);
 	}
 }
