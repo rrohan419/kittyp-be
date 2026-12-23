@@ -1,10 +1,11 @@
+import os
 import psycopg2
 
 conn = psycopg2.connect(
     host="localhost",
     dbname="kittyp-local",
     user="postgres",
-    password="Postgres@123",
+    password=os.environ["PGPASSWORD"],
 )
 cur = conn.cursor()
 cur.execute("SELECT name FROM roles ORDER BY name")

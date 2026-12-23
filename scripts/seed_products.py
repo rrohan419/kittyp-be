@@ -11,7 +11,7 @@ Env overrides:
   PGHOST PGPORT PGDATABASE PGUSER PGPASSWORD
 
 Prefer scripts/seed_products.sql if psycopg2 is unavailable:
-  PGPASSWORD=112358 psql -h localhost -p 5433 -U postgres -d kittyp -f scripts/seed_products.sql
+  PGPASSWORD=<your-password> psql -h localhost -p 5433 -U postgres -d kittyp -f scripts/seed_products.sql
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ try:
 except ImportError:
     raise SystemExit(
         "psycopg2 is required. Install with: pip install psycopg2-binary\n"
-        "Or run: PGPASSWORD=112358 psql -h localhost -p 5433 -U postgres -d kittyp -f scripts/seed_products.sql"
+        "Or run: PGPASSWORD=<your-password> psql -h localhost -p 5433 -U postgres -d kittyp -f scripts/seed_products.sql"
     )
 
 IMG = "https://images.unsplash.com/photo-{}?w=800&auto=format&fit=crop&q=80"
@@ -80,7 +80,7 @@ def main() -> None:
         port=int(os.getenv("PGPORT", "5433")),
         dbname=os.getenv("PGDATABASE", "kittyp"),
         user=os.getenv("PGUSER", "postgres"),
-        password=os.getenv("PGPASSWORD", "112358"),
+        password=os.environ["PGPASSWORD"],
     )
     cur = conn.cursor()
     inserted = 0
