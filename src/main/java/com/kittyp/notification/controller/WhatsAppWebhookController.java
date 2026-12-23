@@ -1,6 +1,13 @@
 package com.kittyp.notification.controller;
 
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.util.Map;
+
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -10,6 +17,7 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -31,11 +39,17 @@ import lombok.extern.slf4j.Slf4j;
 @RequiredArgsConstructor
 public class WhatsAppWebhookController {
 
+	private static final String SIGNATURE_PREFIX = "sha256=";
+	private static final String HMAC_ALGORITHM = "HmacSHA256";
+
 	private final ObjectMapper objectMapper;
 	private final WhatsAppConnectionService connectionService;
 
 	@Value("${whatsapp.webhook-verify-token:}")
 	private String verifyToken;
+
+	@Value("${whatsapp.meta-app-secret:}")
+	private String metaAppSecret;
 
 	@GetMapping(ApiUrl.WEBHOOK_WHATSAPP)
 	public ResponseEntity<String> verify(
@@ -44,7 +58,10 @@ public class WhatsAppWebhookController {
 			@RequestParam(name = "hub.challenge", required = false) String challenge) {
 		if ("subscribe".equals(mode)
 				&& StringUtils.hasText(verifyToken)
-				&& verifyToken.equals(token)
+				&& token != null
+				&& MessageDigest.isEqual(
+						verifyToken.getBytes(StandardCharsets.UTF_8),
+						token.getBytes(StandardCharsets.UTF_8))
 				&& StringUtils.hasText(challenge)) {
 			return ResponseEntity.ok().contentType(MediaType.TEXT_PLAIN).body(challenge);
 		}
@@ -52,9 +69,17 @@ public class WhatsAppWebhookController {
 	}
 
 	@PostMapping(ApiUrl.WEBHOOK_WHATSAPP)
-	public ResponseEntity<Map<String, String>> receive(@RequestBody String rawBody) {
+	public ResponseEntity<Map<String, String>> receive(
+			@RequestHeader(name = "X-Hub-Signature-256", required = false) String signature,
+			@RequestBody(required = false) byte[] rawBody) {
+		byte[] payload = rawBody == null ? new byte[0] : rawBody;
+		if (!isValidSignature(payload, signature)) {
+			log.warn("Rejected WhatsApp webhook with missing or invalid signature");
+			return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+					.body(Map.of("status", "unauthorized"));
+		}
 		try {
-			JsonNode root = objectMapper.readTree(rawBody == null ? "{}" : rawBody);
+			JsonNode root = payload.length == 0 ? objectMapper.createObjectNode() : objectMapper.readTree(payload);
 			JsonNode entries = root.path("entry");
 			if (entries.isArray()) {
 				for (JsonNode entry : entries) {
@@ -90,5 +115,25 @@ public class WhatsAppWebhookController {
 			log.warn("WhatsApp webhook parse skipped: {}", e.getMessage());
 		}
 		return ResponseEntity.ok(Map.of("status", "ok"));
+	}
+
+	private boolean isValidSignature(byte[] rawBody, String signatureHeader) {
+		if (!StringUtils.hasText(metaAppSecret)
+				|| !StringUtils.hasText(signatureHeader)
+				|| !signatureHeader.startsWith(SIGNATURE_PREFIX)) {
+			return false;
+		}
+		String suppliedHex = signatureHeader.substring(SIGNATURE_PREFIX.length()).trim().toLowerCase();
+		try {
+			Mac mac = Mac.getInstance(HMAC_ALGORITHM);
+			mac.init(new SecretKeySpec(metaAppSecret.getBytes(StandardCharsets.UTF_8), HMAC_ALGORITHM));
+			String expectedHex = HexFormat.of().formatHex(mac.doFinal(rawBody));
+			return MessageDigest.isEqual(
+					expectedHex.getBytes(StandardCharsets.UTF_8),
+					suppliedHex.getBytes(StandardCharsets.UTF_8));
+		} catch (GeneralSecurityException e) {
+			log.error("Failed to compute WhatsApp webhook HMAC signature", e);
+			return false;
+		}
 	}
 }
