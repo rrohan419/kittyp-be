@@ -19,6 +19,9 @@ public class PublicSignupRequestDto extends SignupRequestDto {
 	private String phoneNumber;
 	private String licenseNumber;
 	private String registrationNumber;
+	private String councilCode;
+	private String stateUtCode;
+	private String registeredName;
 	private DoctorSpecialization specialization;
 	private Double experience;
 	private String clinicName;
@@ -42,6 +45,7 @@ public class PublicSignupRequestDto extends SignupRequestDto {
 	private String address;
 	private String phone;
 	private String timezone;
+	private Boolean confirmRegisteredDisplayName;
 
 	public SignupDoctorRequestDto toDoctorRequest() {
 		SignupDoctorRequestDto dto = new SignupDoctorRequestDto();
@@ -49,6 +53,9 @@ public class PublicSignupRequestDto extends SignupRequestDto {
 		dto.setPhoneNumber(phoneNumber);
 		dto.setLicenseNumber(licenseNumber);
 		dto.setRegistrationNumber(registrationNumber);
+		dto.setCouncilCode(councilCode);
+		dto.setStateUtCode(stateUtCode);
+		dto.setRegisteredName(registeredName);
 		dto.setSpecialization(specialization);
 		dto.setExperience(experience);
 		dto.setClinicName(clinicName);
@@ -60,6 +67,7 @@ public class PublicSignupRequestDto extends SignupRequestDto {
 		dto.setClinicPhotosUrls(clinicPhotosUrls);
 		dto.setPhotoUrl(photoUrl);
 		dto.setInviteToken(inviteToken);
+		dto.setConfirmRegisteredDisplayName(confirmRegisteredDisplayName);
 		return dto;
 	}
 

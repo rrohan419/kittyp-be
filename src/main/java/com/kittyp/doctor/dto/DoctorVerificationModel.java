@@ -3,6 +3,7 @@ package com.kittyp.doctor.dto;
 import java.time.LocalDateTime;
 
 import com.kittyp.doctor.enums.DoctorStatus;
+import com.kittyp.vetregistry.dto.VetRegistryModels;
 
 public record DoctorVerificationModel(
         String uuid,
@@ -38,5 +39,30 @@ public record DoctorVerificationModel(
         LocalDateTime submittedAt,
         LocalDateTime reviewedAt,
         String reviewNotes,
-        String rejectionReason) {
+        String rejectionReason,
+        // Additive Central Veterinary Registry verification fields (separate from DoctorStatus/checklist)
+        Long registrationCouncilId,
+        String registrationCouncilCode,
+        String registrationCouncilName,
+        String registrationStateUtCode,
+        String registrationStateUtName,
+        Long registrationRegistryRecordId,
+        VetRegistryModels.OfficialStatus registrationOfficialStatus,
+        boolean registrationFreshnessWarning,
+        LocalDateTime registrationLastSyncedAt,
+        String registrationNumberNormalized,
+        String registeredDisplayName,
+        VetRegistryModels.VerificationStatus registrationVerificationStatus,
+        String registrationVerificationSource,
+        String registrationVerificationOutcomeCode,
+        String registrationSourceName,
+        String registrationSubmittedNameSnapshot,
+        LocalDateTime registrationCheckedAt,
+        LocalDateTime registrationVerifiedAt,
+        String registrationEvidenceReference,
+        Long registrationDecidedByUserId,
+        String registrationDecidedByEmail,
+        LocalDateTime registrationDecidedAt,
+        String registrationDecisionReason,
+        boolean registrationAutoVerifyEnabled) {
 }

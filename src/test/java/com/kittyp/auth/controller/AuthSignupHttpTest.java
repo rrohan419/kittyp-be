@@ -43,7 +43,8 @@ class AuthSignupHttpTest {
 		UserService userService = Mockito.mock(UserService.class);
 		ApiResponse<?> responseBuilder = new ApiResponse<>();
 		AuthController controller = new AuthController(authService, responseBuilder, userService,
-				Mockito.mock(com.kittyp.auth.util.RefreshTokenCookie.class));
+				Mockito.mock(com.kittyp.auth.util.RefreshTokenCookie.class),
+				Mockito.mock(com.kittyp.vetregistry.service.VeterinaryRegistrationVerificationService.class));
 		GlobalExceptionHandler advice = new GlobalExceptionHandler(responseBuilder);
 
 		LocalValidatorFactoryBean validator = new LocalValidatorFactoryBean();

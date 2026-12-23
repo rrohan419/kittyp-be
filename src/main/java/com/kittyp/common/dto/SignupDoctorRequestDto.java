@@ -17,6 +17,13 @@ public class SignupDoctorRequestDto extends SignupRequestDto {
     @NotBlank
     private String registrationNumber;
 
+    /** Optional veterinary council code (e.g. MH_MSVC) and state/UT code (e.g. MH). */
+    private String councilCode;
+    private String stateUtCode;
+
+    /** Optional registered name override as shown on council register (never overwrites User names). */
+    private String registeredName;
+
     private DoctorSpecialization specialization;
     private Double experience;
     /** Ignored on doctor signup — clinics register separately. Kept for backward-compatible payloads. */
@@ -38,4 +45,10 @@ public class SignupDoctorRequestDto extends SignupRequestDto {
 
     /** Optional clinic invite token — joins that clinic instead of creating a new one. */
     private String inviteToken;
+
+    /**
+     * Optional explicit doctor choice to adopt the official MSVC registered name as a
+     * doctor-only display name when a name mismatch occurs. Never trusted as a verified flag.
+     */
+    private Boolean confirmRegisteredDisplayName;
 }

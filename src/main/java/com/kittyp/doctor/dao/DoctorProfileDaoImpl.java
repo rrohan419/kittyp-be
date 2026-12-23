@@ -1,5 +1,6 @@
 package com.kittyp.doctor.dao;
 
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
@@ -14,6 +15,7 @@ import com.kittyp.common.exception.CustomException;
 import com.kittyp.doctor.entity.DoctorProfile;
 import com.kittyp.doctor.enums.DoctorStatus;
 import com.kittyp.doctor.repository.DoctorProfileRepository;
+import com.kittyp.vetregistry.dto.VetRegistryModels;
 
 import lombok.RequiredArgsConstructor;
 
@@ -33,6 +35,28 @@ public class DoctorProfileDaoImpl implements DoctorProfileDao {
             throw new CustomException(env.getProperty(ExceptionConstant.ERROR_DATABASE_OPERATION),
                     HttpStatus.INTERNAL_SERVER_ERROR, e);
         }
+    }
+
+    @Override
+    public DoctorProfile saveAndFlush(DoctorProfile doctorProfile) {
+        return doctorProfileRepository.saveAndFlush(doctorProfile);
+    }
+
+    @Override
+    public boolean existsActiveRegistrationClaimConflict(
+            Long councilId,
+            String normalizedRegistrationNumber,
+            Collection<VetRegistryModels.VerificationStatus> statuses,
+            Long excludeUserId) {
+        if (councilId == null || normalizedRegistrationNumber == null || normalizedRegistrationNumber.isBlank()) {
+            return false;
+        }
+        if (excludeUserId == null) {
+            return doctorProfileRepository.existsActiveRegistrationClaimConflict(
+                    councilId, normalizedRegistrationNumber, statuses);
+        }
+        return doctorProfileRepository.existsActiveRegistrationClaimConflictExcludingUser(
+                councilId, normalizedRegistrationNumber, statuses, excludeUserId);
     }
 
     @Override

@@ -66,6 +66,11 @@ public class UserDaoImpl implements UserDao {
 		return userRepository.findByEmailIgnoreCase(email);
 	}
 
+	@Override
+	public Optional<User> findOptionalById(Long id) {
+		return userRepository.findById(id);
+	}
+
 	/**
 	 * @author rrohan419@gmail.com
 	 */

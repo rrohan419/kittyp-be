@@ -51,6 +51,9 @@ import com.kittyp.common.util.VerificationCodeService;
 import com.kittyp.doctor.dao.DoctorProfileDao;
 import com.kittyp.doctor.entity.DoctorProfile;
 import com.kittyp.doctor.enums.DoctorStatus;
+import com.kittyp.vetregistry.dto.VetRegistryModels;
+import com.kittyp.vetregistry.service.VeterinaryRegistrationVerificationService;
+import com.kittyp.vetregistry.util.VeterinarianNameMatcher;
 import com.kittyp.email.service.ZeptoMailService;
 import com.kittyp.notification.service.Msg91OtpVerifyService;
 import com.kittyp.notification.service.WhatsappOtpService;
@@ -87,6 +90,7 @@ public class AuthServiceImpl implements AuthService {
 	private final Msg91OtpVerifyService msg91OtpVerifyService;
 	private final ClinicOwnerUserLinkService clinicOwnerUserLinkService;
 	private final LoginRateLimiter loginRateLimiter;
+	private final VeterinaryRegistrationVerificationService veterinaryRegistrationVerificationService;
 
 	@Transactional
 	@Override
@@ -167,6 +171,24 @@ public class AuthServiceImpl implements AuthService {
 			throw new CustomException("Phone OTP verification required", HttpStatus.BAD_REQUEST);
 		}
 
+		// Evaluate registration against the central local registry before creating/locking profile rows.
+		// Never trusts any frontend-supplied verified flag and never blocks signup.
+		User existingUser = findUserByEmail(email);
+		Long existingUserId = existingUser != null ? existingUser.getId() : null;
+		boolean alreadyDoctor = existingUser != null && userHasRole(existingUser, ERole.ROLE_DOCTOR);
+		String submittedFirstName = existingUser != null ? existingUser.getFirstName() : req.getFirstName();
+		String submittedLastName = existingUser != null ? existingUser.getLastName() : req.getLastName();
+		VetRegistryModels.VerificationResult registryResult = (!alreadyDoctor && veterinaryRegistrationVerificationService != null)
+				? veterinaryRegistrationVerificationService.prepareForSignup(
+						req.getCouncilCode(),
+						req.getStateUtCode(),
+						req.getRegistrationNumber(),
+						submittedFirstName,
+						submittedLastName,
+						req.getRegisteredName(),
+						existingUserId)
+				: null;
+
 		User user = createUserWithRole(req, ERole.ROLE_DOCTOR);
 		if (doctorProfileDao.findByUserId(user.getId()) != null) {
 			throw new ResourceAlreadyExistsException("Doctor profile", "email", email);
@@ -231,6 +253,17 @@ public class AuthServiceImpl implements AuthService {
 			linkDoctorToClinic(invite.getClinic(), profile, "doctor");
 			invite.setStatus(ClinicDoctorInviteStatus.ACCEPTED);
 			clinicDoctorInviteRepository.save(invite);
+		}
+
+		if (veterinaryRegistrationVerificationService != null && registryResult != null) {
+			String submittedName = (req.getRegisteredName() != null && !req.getRegisteredName().isBlank())
+					? req.getRegisteredName().trim().replaceAll("\\s+", " ")
+					: VeterinarianNameMatcher.joinName(user.getFirstName(), user.getLastName());
+			veterinaryRegistrationVerificationService.applySignupVerification(
+					profile,
+					submittedName,
+					registryResult,
+					Boolean.TRUE.equals(req.getConfirmRegisteredDisplayName()));
 		}
 
 		verificationCodeService.clearVerified(VerificationCodeService.emailVerifiedKey(email));

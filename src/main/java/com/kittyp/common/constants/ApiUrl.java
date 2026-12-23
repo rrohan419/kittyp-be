@@ -19,6 +19,7 @@ public class ApiUrl {
 	public static final String AUTH_BASE_URL = "/auth";
 	public static final String SIGNUP = AUTH_BASE_URL + "/signup";
 	public static final String SIGNUP_DOCTOR = SIGNUP + "/doctor";
+	public static final String SIGNUP_DOCTOR_VERIFY_REGISTRATION = SIGNUP_DOCTOR + "/verify-registration";
 	public static final String SIGNUP_CLINIC = SIGNUP + "/clinic";
 	public static final String SIGNUP_OTP_SEND = SIGNUP + "/otp/send";
 	public static final String SIGNUP_OTP_VERIFY = SIGNUP + "/otp/verify";
@@ -39,6 +40,16 @@ public class ApiUrl {
 	public static final String ADMIN_DOCTOR_BY_UUID = ADMIN_DOCTORS + PATH_VARIABLE_UUID;
 	public static final String ADMIN_DOCTOR_STATUS = ADMIN_DOCTOR_BY_UUID + "/status";
 	public static final String ADMIN_DOCTOR_CHECKLIST = ADMIN_DOCTOR_BY_UUID + "/checklist";
+	public static final String ADMIN_DOCTOR_REGISTRATION_RECHECK = ADMIN_DOCTOR_BY_UUID + "/registration/recheck";
+	public static final String ADMIN_DOCTOR_REGISTRATION_DECISION = ADMIN_DOCTOR_BY_UUID + "/registration/decision";
+	public static final String ADMIN_DOCTOR_REGISTRATION_DECISIONS = ADMIN_DOCTOR_BY_UUID + "/registration/decisions";
+	public static final String ADMIN_REGISTRY = ADMIN + "/registry";
+	public static final String ADMIN_REGISTRY_COUNCILS = ADMIN_REGISTRY + "/councils";
+	public static final String ADMIN_REGISTRY_COUNCIL_SYNC = ADMIN_REGISTRY_COUNCILS + "/{councilCode}/sync";
+	public static final String ADMIN_REGISTRY_COUNCIL_IMPORT = ADMIN_REGISTRY_COUNCILS + "/{councilCode}/import";
+	public static final String ADMIN_REGISTRY_RECORDS = ADMIN_REGISTRY + "/records";
+	public static final String ADMIN_REGISTRY_RECORD_HISTORY = ADMIN_REGISTRY_RECORDS + "/{id}/history";
+	public static final String ADMIN_REGISTRY_SYNC_RUNS = ADMIN_REGISTRY + "/sync-runs";
 	public static final String ADMIN_CLINICS = ADMIN + "/clinics";
 	public static final String ADMIN_CLINIC_BY_UUID = ADMIN_CLINICS + PATH_VARIABLE_UUID;
 	public static final String ADMIN_CLINIC_STATUS = ADMIN_CLINIC_BY_UUID + "/status";
@@ -49,6 +60,8 @@ public class ApiUrl {
 	public static final String DOCTOR_MESSAGING = DOCTOR_BASE_URL + "/messaging";
 	public static final String DOCTOR_ME = DOCTOR_BASE_URL + "/me";
 	public static final String DOCTOR_REAPPLY = DOCTOR_BASE_URL + "/reapply";
+	public static final String DOCTOR_REGISTRATION_VERIFY = DOCTOR_BASE_URL + "/registration/verify";
+	public static final String DOCTOR_REGISTRATION_NAME_RESOLUTION = DOCTOR_BASE_URL + "/registration/name-resolution";
 	public static final String DOCTOR_ME_AVAILABILITY = DOCTOR_ME + "/availability";
 
 	public static final String UPLOAD_SIGNUP_DOCUMENTS = "/upload/signup-documents";
@@ -118,6 +131,7 @@ public class ApiUrl {
 	// public controller
 	public static final String PUBLIC_BASE_URL = "/public";
 	public static final String PUBLIC_TIMEZONES = PUBLIC_BASE_URL + "/timezones";
+	public static final String PUBLIC_VETERINARY_COUNCILS = PUBLIC_BASE_URL + "/veterinary-councils";
 	public static final String PUBLIC_BREEDS = PUBLIC_BASE_URL + "/breeds";
 	public static final String PUBLIC_PLACES_AUTOCOMPLETE = PUBLIC_BASE_URL + "/places/autocomplete";
 	public static final String PUBLIC_PLACES_DETAILS = PUBLIC_BASE_URL + "/places/details";

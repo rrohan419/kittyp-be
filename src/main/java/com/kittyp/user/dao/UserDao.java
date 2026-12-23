@@ -16,7 +16,9 @@ public interface UserDao {
 	User userByEmail(String email);
 
 	Optional<User> findOptionalByEmailIgnoreCase(String email);
-	
+
+	Optional<User> findOptionalById(Long id);
+
 	User userByUuid(String uuid);
 
 	User userByPetUuid(String petUuid);

@@ -14,6 +14,7 @@ import com.kittyp.common.entity.HasPublicId;
 import com.kittyp.common.entity.PublicIdEntityListener;
 import com.kittyp.common.enums.DoctorSpecialization;
 import com.kittyp.doctor.enums.DoctorStatus;
+import com.kittyp.vetregistry.dto.VetRegistryModels;
 import com.kittyp.user.entity.User;
 
 import jakarta.persistence.CollectionTable;
@@ -171,4 +172,55 @@ public class DoctorProfile extends BaseEntity implements HasPublicId {
 
     @Column(name = "rejection_reason", columnDefinition = "TEXT")
     private String rejectionReason;
+
+    // Central Indian Veterinary Registry verification state.
+    // Kept strictly separate from DoctorStatus, checklist booleans, and shared User names.
+    @Column(name = "registration_council_id")
+    private Long registrationCouncilId;
+
+    @Column(name = "registration_registry_record_id")
+    private Long registrationRegistryRecordId;
+
+    @Column(name = "registration_number_normalized", length = 100)
+    private String registrationNumberNormalized;
+
+    /** Doctor-specific official display name; never overwrites User.firstName/lastName. */
+    @Column(name = "registered_display_name", length = 255)
+    private String registeredDisplayName;
+
+    @Builder.Default
+    @Enumerated(EnumType.STRING)
+    @Column(name = "registration_verification_status", length = 40)
+    private VetRegistryModels.VerificationStatus registrationVerificationStatus =
+            VetRegistryModels.VerificationStatus.UNVERIFIED;
+
+    @Column(name = "registration_verification_source", length = 32)
+    private String registrationVerificationSource;
+
+    @Column(name = "registration_verification_outcome_code", length = 64)
+    private String registrationVerificationOutcomeCode;
+
+    @Column(name = "registration_source_name", length = 255)
+    private String registrationSourceName;
+
+    @Column(name = "registration_submitted_name_snapshot", length = 255)
+    private String registrationSubmittedNameSnapshot;
+
+    @Column(name = "registration_checked_at")
+    private LocalDateTime registrationCheckedAt;
+
+    @Column(name = "registration_verified_at")
+    private LocalDateTime registrationVerifiedAt;
+
+    @Column(name = "registration_evidence_reference", length = 500)
+    private String registrationEvidenceReference;
+
+    @Column(name = "registration_decided_by_user_id")
+    private Long registrationDecidedByUserId;
+
+    @Column(name = "registration_decided_at")
+    private LocalDateTime registrationDecidedAt;
+
+    @Column(name = "registration_decision_reason", columnDefinition = "TEXT")
+    private String registrationDecisionReason;
 }

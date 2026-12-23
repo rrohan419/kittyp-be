@@ -1,16 +1,20 @@
 package com.kittyp.doctor.controller;
 
 import java.time.LocalDateTime;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -31,7 +35,13 @@ import com.kittyp.doctor.dto.DoctorStatusUpdateRequest;
 import com.kittyp.doctor.dto.DoctorVerificationModel;
 import com.kittyp.doctor.entity.DoctorProfile;
 import com.kittyp.doctor.enums.DoctorStatus;
+import com.kittyp.vetregistry.dao.VeterinaryRegistryDao;
+import com.kittyp.vetregistry.dto.VetRegistryModels;
+import com.kittyp.vetregistry.entity.VeterinaryCouncil;
+import com.kittyp.vetregistry.entity.VeterinaryRegistryRecord;
+import com.kittyp.vetregistry.service.VeterinaryRegistrationVerificationService;
 import com.kittyp.email.service.ZeptoMailService;
+import com.kittyp.user.dao.UserDao;
 import com.kittyp.user.entity.User;
 
 import jakarta.validation.Valid;
@@ -47,6 +57,9 @@ public class AdminDoctorController {
     private final DoctorProfileDao doctorProfileDao;
     private final ClinicDoctorRepository clinicDoctorRepository;
     private final ZeptoMailService zeptoMailService;
+    private final UserDao userDao;
+    private final VeterinaryRegistrationVerificationService veterinaryRegistrationVerificationService;
+    private final VeterinaryRegistryDao veterinaryRegistryDao;
     private final ApiResponse<?> responseBuilder;
 
     @Value("${app.frontend.base-url:http://localhost:8080}")
@@ -57,11 +70,13 @@ public class AdminDoctorController {
     public ResponseEntity<SuccessResponse<List<DoctorVerificationModel>>> list(
             @RequestParam(required = false) DoctorStatus status) {
         Set<Long> clinicLinkedIds = clinicDoctorRepository.findActiveOrgAffiliatedDoctorIds();
+        Map<Long, String> actorEmailCache = new HashMap<>();
+        Map<Long, VeterinaryCouncil> councilCache = new HashMap<>();
         List<DoctorProfile> profiles = status == null
                 ? doctorProfileDao.findAllOrdered()
                 : doctorProfileDao.findByStatus(status);
         return responseBuilder.buildSuccessResponse(
-                profiles.stream().map(p -> toModel(p, clinicLinkedIds)).toList(),
+                profiles.stream().map(p -> toModel(p, clinicLinkedIds, actorEmailCache, councilCache)).toList(),
                 ResponseMessage.SUCCESS, HttpStatus.OK);
     }
 
@@ -70,7 +85,42 @@ public class AdminDoctorController {
     public ResponseEntity<SuccessResponse<DoctorVerificationModel>> detail(@PathVariable String uuid) {
         DoctorProfile profile = doctorProfileDao.findByUuid(uuid);
         Set<Long> clinicLinkedIds = clinicDoctorRepository.findActiveOrgAffiliatedDoctorIds();
-        return responseBuilder.buildSuccessResponse(toModel(profile, clinicLinkedIds),
+        return responseBuilder.buildSuccessResponse(
+                toModel(profile, clinicLinkedIds, new HashMap<>(), new HashMap<>()),
+                ResponseMessage.SUCCESS, HttpStatus.OK);
+    }
+
+    @PostMapping(ApiUrl.ADMIN_DOCTOR_REGISTRATION_RECHECK)
+    @PreAuthorize(KeyConstant.IS_ROLE_ADMIN_OR_MODERATOR)
+    public ResponseEntity<SuccessResponse<VetRegistryModels.VerificationResult>> recheckRegistration(
+            @PathVariable String uuid) {
+        DoctorProfile profile = doctorProfileDao.findByUuid(uuid);
+        return responseBuilder.buildSuccessResponse(
+                veterinaryRegistrationVerificationService.adminRecheck(profile),
+                ResponseMessage.SUCCESS, HttpStatus.OK);
+    }
+
+    @PatchMapping(ApiUrl.ADMIN_DOCTOR_REGISTRATION_DECISION)
+    @PreAuthorize(KeyConstant.IS_ROLE_ADMIN_OR_MODERATOR)
+    public ResponseEntity<SuccessResponse<DoctorVerificationModel>> recordRegistrationDecision(
+            @PathVariable String uuid,
+            @Valid @RequestBody VetRegistryModels.AdminDecisionRequest request) {
+        User admin = currentAdminUser();
+        DoctorProfile profile = doctorProfileDao.findByUuid(uuid);
+        veterinaryRegistrationVerificationService.adminRecordDecision(admin, profile, request);
+        Set<Long> clinicLinkedIds = clinicDoctorRepository.findActiveOrgAffiliatedDoctorIds();
+        return responseBuilder.buildSuccessResponse(
+                toModel(profile, clinicLinkedIds, new HashMap<>(), new HashMap<>()),
+                ResponseMessage.SUCCESS, HttpStatus.OK);
+    }
+
+    @GetMapping(ApiUrl.ADMIN_DOCTOR_REGISTRATION_DECISIONS)
+    @PreAuthorize(KeyConstant.IS_ROLE_ADMIN_OR_MODERATOR)
+    public ResponseEntity<SuccessResponse<List<VetRegistryModels.DecisionDto>>> getRegistrationDecisions(
+            @PathVariable String uuid) {
+        DoctorProfile profile = doctorProfileDao.findByUuid(uuid);
+        return responseBuilder.buildSuccessResponse(
+                veterinaryRegistrationVerificationService.getDecisionHistory(profile),
                 ResponseMessage.SUCCESS, HttpStatus.OK);
     }
 
@@ -97,7 +147,8 @@ public class AdminDoctorController {
             profile.setStatus(DoctorStatus.UNDER_REVIEW);
         }
         Set<Long> clinicLinkedIds = clinicDoctorRepository.findActiveOrgAffiliatedDoctorIds();
-        return responseBuilder.buildSuccessResponse(toModel(doctorProfileDao.save(profile), clinicLinkedIds),
+        return responseBuilder.buildSuccessResponse(
+                toModel(doctorProfileDao.save(profile), clinicLinkedIds, new HashMap<>(), new HashMap<>()),
                 ResponseMessage.SUCCESS, HttpStatus.OK);
     }
 
@@ -144,7 +195,8 @@ public class AdminDoctorController {
         }
 
         Set<Long> clinicLinkedIds = clinicDoctorRepository.findActiveOrgAffiliatedDoctorIds();
-        return responseBuilder.buildSuccessResponse(toModel(saved, clinicLinkedIds),
+        return responseBuilder.buildSuccessResponse(
+                toModel(saved, clinicLinkedIds, new HashMap<>(), new HashMap<>()),
                 ResponseMessage.SUCCESS, HttpStatus.OK);
     }
 
@@ -211,7 +263,40 @@ public class AdminDoctorController {
         return clinic != null && clinic.getPracticeModel() == PracticeModel.PERSONAL_PRACTICE;
     }
 
-    private DoctorVerificationModel toModel(DoctorProfile p, Set<Long> orgAffiliatedIds) {
+    private User currentAdminUser() {
+        String email = SecurityContextHolder.getContext().getAuthentication().getName();
+        return userDao.userByEmail(email);
+    }
+
+    private String resolveDecidedByEmail(Long userId, Map<Long, String> cache) {
+        if (userId == null) {
+            return null;
+        }
+        if (cache.containsKey(userId)) {
+            return cache.get(userId);
+        }
+        String email = userDao.findOptionalById(userId).map(User::getEmail).orElse(null);
+        cache.put(userId, email);
+        return email;
+    }
+
+    private VeterinaryCouncil resolveCouncilCached(Long councilId, Map<Long, VeterinaryCouncil> cache) {
+        if (councilId == null) {
+            return null;
+        }
+        if (cache.containsKey(councilId)) {
+            return cache.get(councilId);
+        }
+        VeterinaryCouncil council = veterinaryRegistryDao.findCouncilById(councilId).orElse(null);
+        cache.put(councilId, council);
+        return council;
+    }
+
+    private DoctorVerificationModel toModel(
+            DoctorProfile p,
+            Set<Long> orgAffiliatedIds,
+            Map<Long, String> actorEmailCache,
+            Map<Long, VeterinaryCouncil> councilCache) {
         boolean linkedToOrgClinic = p.getClinic() != null && !isPersonalPracticeClinic(p.getClinic(), p);
         boolean orgAffiliated = orgAffiliatedIds.contains(p.getId());
         boolean clinicPriority = linkedToOrgClinic || orgAffiliated;
@@ -220,6 +305,13 @@ public class AdminDoctorController {
         String clinicName = linkedToOrgClinic ? p.getClinic().getName() : null;
         String specialization = p.getSpecialization() != null ? p.getSpecialization().name() : null;
         var user = p.getUser();
+        VeterinaryCouncil council = resolveCouncilCached(p.getRegistrationCouncilId(), councilCache);
+        VeterinaryRegistryRecord registryRecord = p.getRegistrationRegistryRecordId() == null
+                ? null : veterinaryRegistryDao.findRecordById(p.getRegistrationRegistryRecordId()).orElse(null);
+        boolean freshnessWarning = council != null
+                && (council.getLastSuccessfulSyncAt() == null
+                        || council.getLastSuccessfulSyncAt().plusDays(Math.max(1, council.getFreshnessDays()))
+                                .isBefore(LocalDateTime.now()));
         return new DoctorVerificationModel(
                 p.getUuid(),
                 user != null ? user.getFirstName() : "",
@@ -254,6 +346,32 @@ public class AdminDoctorController {
                 p.getSubmittedAt(),
                 p.getReviewedAt(),
                 p.getReviewNotes(),
-                p.getRejectionReason());
+                p.getRejectionReason(),
+                p.getRegistrationCouncilId(),
+                council != null ? council.getCouncilCode() : null,
+                council != null ? council.getCouncilName() : null,
+                council != null ? council.getStateUtCode() : null,
+                council != null ? council.getStateUtName() : null,
+                p.getRegistrationRegistryRecordId(),
+                registryRecord != null ? registryRecord.getOfficialStatusNormalized() : null,
+                freshnessWarning,
+                council != null ? council.getLastSuccessfulSyncAt() : null,
+                p.getRegistrationNumberNormalized(),
+                p.getRegisteredDisplayName(),
+                p.getRegistrationVerificationStatus() != null
+                        ? p.getRegistrationVerificationStatus()
+                        : VetRegistryModels.VerificationStatus.UNVERIFIED,
+                p.getRegistrationVerificationSource(),
+                p.getRegistrationVerificationOutcomeCode(),
+                p.getRegistrationSourceName(),
+                p.getRegistrationSubmittedNameSnapshot(),
+                p.getRegistrationCheckedAt(),
+                p.getRegistrationVerifiedAt(),
+                p.getRegistrationEvidenceReference(),
+                p.getRegistrationDecidedByUserId(),
+                resolveDecidedByEmail(p.getRegistrationDecidedByUserId(), actorEmailCache),
+                p.getRegistrationDecidedAt(),
+                p.getRegistrationDecisionReason(),
+                veterinaryRegistrationVerificationService.isAutoVerifyEnabled());
     }
 }

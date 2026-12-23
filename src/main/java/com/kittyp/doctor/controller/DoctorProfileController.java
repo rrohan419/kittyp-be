@@ -28,6 +28,11 @@ import com.kittyp.doctor.dto.DoctorReapplyRequest;
 import com.kittyp.doctor.dto.DoctorVerificationModel;
 import com.kittyp.doctor.entity.DoctorProfile;
 import com.kittyp.doctor.enums.DoctorStatus;
+import com.kittyp.vetregistry.dao.VeterinaryRegistryDao;
+import com.kittyp.vetregistry.dto.VetRegistryModels;
+import com.kittyp.vetregistry.entity.VeterinaryCouncil;
+import com.kittyp.vetregistry.entity.VeterinaryRegistryRecord;
+import com.kittyp.vetregistry.service.VeterinaryRegistrationVerificationService;
 import com.kittyp.notification.service.WhatsAppConnectionService;
 import com.kittyp.notification.service.WhatsAppConnectionStatuses;
 import com.kittyp.notification.service.WhatsAppCredentialsVerifier;
@@ -53,6 +58,8 @@ public class DoctorProfileController {
     private final WhatsAppCredentialsVerifier whatsAppCredentialsVerifier;
     private final WhatsAppConnectionService whatsAppConnectionService;
     private final WhatsAppEmbeddedSignupService whatsAppEmbeddedSignupService;
+    private final VeterinaryRegistrationVerificationService veterinaryRegistrationVerificationService;
+    private final VeterinaryRegistryDao veterinaryRegistryDao;
 
     @GetMapping(ApiUrl.DOCTOR_ME)
     @PreAuthorize(KeyConstant.IS_ROLE_DOCTOR)
@@ -70,6 +77,15 @@ public class DoctorProfileController {
         String clinicAddress = hasClinic ? profile.getClinic().getAddress() : null;
         String clinicName = hasClinic ? profile.getClinic().getName() : null;
         String specialization = profile.getSpecialization() != null ? profile.getSpecialization().name() : null;
+
+        VeterinaryCouncil council = profile.getRegistrationCouncilId() == null
+                ? null : veterinaryRegistryDao.findCouncilById(profile.getRegistrationCouncilId()).orElse(null);
+        VeterinaryRegistryRecord registryRecord = profile.getRegistrationRegistryRecordId() == null
+                ? null : veterinaryRegistryDao.findRecordById(profile.getRegistrationRegistryRecordId()).orElse(null);
+        boolean freshnessWarning = council != null
+                && (council.getLastSuccessfulSyncAt() == null
+                        || council.getLastSuccessfulSyncAt().plusDays(Math.max(1, council.getFreshnessDays()))
+                                .isBefore(LocalDateTime.now()));
 
         DoctorVerificationModel model = new DoctorVerificationModel(
                 profile.getUuid(),
@@ -105,20 +121,75 @@ public class DoctorProfileController {
                 profile.getSubmittedAt(),
                 profile.getReviewedAt(),
                 profile.getReviewNotes(),
-                profile.getRejectionReason());
+                profile.getRejectionReason(),
+                profile.getRegistrationCouncilId(),
+                council != null ? council.getCouncilCode() : null,
+                council != null ? council.getCouncilName() : null,
+                council != null ? council.getStateUtCode() : null,
+                council != null ? council.getStateUtName() : null,
+                profile.getRegistrationRegistryRecordId(),
+                registryRecord != null ? registryRecord.getOfficialStatusNormalized() : null,
+                freshnessWarning,
+                council != null ? council.getLastSuccessfulSyncAt() : null,
+                profile.getRegistrationNumberNormalized(),
+                profile.getRegisteredDisplayName(),
+                profile.getRegistrationVerificationStatus() != null
+                        ? profile.getRegistrationVerificationStatus()
+                        : VetRegistryModels.VerificationStatus.UNVERIFIED,
+                profile.getRegistrationVerificationSource(),
+                profile.getRegistrationVerificationOutcomeCode(),
+                profile.getRegistrationSourceName(),
+                profile.getRegistrationSubmittedNameSnapshot(),
+                profile.getRegistrationCheckedAt(),
+                profile.getRegistrationVerifiedAt(),
+                profile.getRegistrationEvidenceReference(),
+                profile.getRegistrationDecidedByUserId(),
+                null,
+                profile.getRegistrationDecidedAt(),
+                profile.getRegistrationDecisionReason(),
+                veterinaryRegistrationVerificationService.isAutoVerifyEnabled());
         return responseBuilder.buildSuccessResponse(model, ResponseMessage.SUCCESS, HttpStatus.OK);
+    }
+
+    @PostMapping(ApiUrl.DOCTOR_REGISTRATION_VERIFY)
+    @PreAuthorize(KeyConstant.IS_ROLE_DOCTOR)
+    public ResponseEntity<SuccessResponse<VetRegistryModels.VerificationResult>> verifyMyRegistration(
+            @Valid @RequestBody(required = false) VetRegistryModels.SelfVerifyRequest request) {
+        User user = currentUser();
+        DoctorProfile profile = requireProfile(user);
+        return responseBuilder.buildSuccessResponse(
+                veterinaryRegistrationVerificationService.verifyForDoctor(user, profile, request),
+                ResponseMessage.SUCCESS, HttpStatus.OK);
+    }
+
+    @PostMapping(ApiUrl.DOCTOR_REGISTRATION_NAME_RESOLUTION)
+    @PreAuthorize(KeyConstant.IS_ROLE_DOCTOR)
+    public ResponseEntity<SuccessResponse<VetRegistryModels.VerificationResult>> resolveRegistrationNameMismatch(
+            @Valid @RequestBody VetRegistryModels.NameResolutionRequest request) {
+        User user = currentUser();
+        DoctorProfile profile = requireProfile(user);
+        return responseBuilder.buildSuccessResponse(
+                veterinaryRegistrationVerificationService.resolveNameMismatch(user, profile, request),
+                ResponseMessage.SUCCESS, HttpStatus.OK);
     }
 
     @PostMapping(ApiUrl.DOCTOR_REAPPLY)
     @PreAuthorize(KeyConstant.IS_ROLE_DOCTOR)
     public ResponseEntity<SuccessResponse<DoctorVerificationModel>> reapply(
             @Valid @RequestBody DoctorReapplyRequest request) {
-        DoctorProfile profile = requireMyProfile();
+        User user = currentUser();
+        DoctorProfile profile = requireProfile(user);
         if (profile.getStatus() != DoctorStatus.REJECTED) {
             throw new CustomException("Only rejected doctor profiles can be resubmitted", HttpStatus.BAD_REQUEST);
         }
+        String previousRegistrationNumber = profile.getRegistrationNumber();
+        Long previousCouncilId = profile.getRegistrationCouncilId();
         if (StringUtils.hasText(request.getRegistrationNumber())) {
-            profile.setRegistrationNumber(request.getRegistrationNumber().trim());
+            String nextRegistrationNumber = request.getRegistrationNumber().trim();
+            veterinaryRegistrationVerificationService.resetIfRegistrationChanged(
+                    profile, previousCouncilId, previousRegistrationNumber,
+                    previousCouncilId, nextRegistrationNumber);
+            profile.setRegistrationNumber(nextRegistrationNumber);
         }
         if (StringUtils.hasText(request.getDegreeCertificateUrl())) {
             profile.setDegreeCertificateUrl(request.getDegreeCertificateUrl().trim());
@@ -226,14 +297,21 @@ public class DoctorProfileController {
                 HttpStatus.OK);
     }
 
-    private DoctorProfile requireMyProfile() {
+    private User currentUser() {
         String email = SecurityContextHolder.getContext().getAuthentication().getName();
-        User user = userDao.userByEmail(email);
+        return userDao.userByEmail(email);
+    }
+
+    private DoctorProfile requireProfile(User user) {
         DoctorProfile profile = doctorProfileDao.findByUserId(user.getId());
         if (profile == null) {
             throw new CustomException("Doctor profile not found", HttpStatus.NOT_FOUND);
         }
         return profile;
+    }
+
+    private DoctorProfile requireMyProfile() {
+        return requireProfile(currentUser());
     }
 
     private boolean hasText(String value) {

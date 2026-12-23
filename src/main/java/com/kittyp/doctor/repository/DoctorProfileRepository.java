@@ -11,6 +11,7 @@ import org.springframework.data.repository.query.Param;
 
 import com.kittyp.doctor.entity.DoctorProfile;
 import com.kittyp.doctor.enums.DoctorStatus;
+import com.kittyp.vetregistry.dto.VetRegistryModels;
 
 public interface DoctorProfileRepository extends JpaRepository<DoctorProfile, Long> {
 
@@ -39,4 +40,30 @@ public interface DoctorProfileRepository extends JpaRepository<DoctorProfile, Lo
     long countByStatusIn(Collection<DoctorStatus> statuses);
 
     List<DoctorProfile> findByWhatsappBusinessAccountId(String whatsappBusinessAccountId);
+
+    @Query("""
+            select count(p) > 0 from DoctorProfile p
+            where p.isActive = true
+              and p.registrationCouncilId = :councilId
+              and p.registrationNumberNormalized = :normalized
+              and p.registrationVerificationStatus in :statuses
+            """)
+    boolean existsActiveRegistrationClaimConflict(
+            @Param("councilId") Long councilId,
+            @Param("normalized") String normalized,
+            @Param("statuses") Collection<VetRegistryModels.VerificationStatus> statuses);
+
+    @Query("""
+            select count(p) > 0 from DoctorProfile p
+            where p.isActive = true
+              and p.registrationCouncilId = :councilId
+              and p.registrationNumberNormalized = :normalized
+              and p.registrationVerificationStatus in :statuses
+              and p.user.id <> :excludeUserId
+            """)
+    boolean existsActiveRegistrationClaimConflictExcludingUser(
+            @Param("councilId") Long councilId,
+            @Param("normalized") String normalized,
+            @Param("statuses") Collection<VetRegistryModels.VerificationStatus> statuses,
+            @Param("excludeUserId") Long excludeUserId);
 }

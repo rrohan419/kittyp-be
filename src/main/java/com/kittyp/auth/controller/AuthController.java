@@ -32,6 +32,8 @@ import com.kittyp.common.dto.SuccessResponse;
 import com.kittyp.common.model.JwtResponseModel;
 import com.kittyp.common.util.ClientIp;
 import com.kittyp.common.model.MessageResponse;
+import com.kittyp.vetregistry.dto.VetRegistryModels;
+import com.kittyp.vetregistry.service.VeterinaryRegistrationVerificationService;
 import com.kittyp.user.dto.UpdatePasswordDto;
 import com.kittyp.user.service.UserService;
 
@@ -52,6 +54,7 @@ public class AuthController {
 	private final ApiResponse<?> responseBuilder;
 	private final UserService userService;
 	private final RefreshTokenCookie refreshTokenCookie;
+	private final VeterinaryRegistrationVerificationService veterinaryRegistrationVerificationService;
 
 	@PostMapping(ApiUrl.SIGNIN)
 	public ResponseEntity<SuccessResponse<JwtResponseModel>> authenticateUser(
@@ -79,6 +82,16 @@ public class AuthController {
 		MessageResponse response = authService.registerDoctor(signUpRequest);
 
 		return responseBuilder.buildSuccessResponse(response, ResponseMessage.SUCCESS, HttpStatus.OK);
+	}
+
+	@PostMapping(ApiUrl.SIGNUP_DOCTOR_VERIFY_REGISTRATION)
+	public ResponseEntity<SuccessResponse<VetRegistryModels.VerificationResult>> verifyDoctorRegistrationOnSignup(
+			@Valid @RequestBody VetRegistryModels.VerifyRequest request,
+			HttpServletRequest httpRequest) {
+		veterinaryRegistrationVerificationService.enforceSignupRateLimit(ClientIp.from(httpRequest));
+		return responseBuilder.buildSuccessResponse(
+				veterinaryRegistrationVerificationService.previewForSignup(request),
+				ResponseMessage.SUCCESS, HttpStatus.OK);
 	}
 
 	@PostMapping(ApiUrl.SIGNUP_CLINIC)
