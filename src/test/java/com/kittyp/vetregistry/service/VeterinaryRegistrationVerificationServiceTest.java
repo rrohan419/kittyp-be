@@ -325,11 +325,30 @@ class VeterinaryRegistrationVerificationServiceTest {
                 .registrationNumberNormalized("MSVC123")
                 .build();
         when(doctorProfileDao.saveAndFlush(any()))
-                .thenThrow(new DataIntegrityViolationException("unique violation"));
+                .thenThrow(new DataIntegrityViolationException("unique constraint uk_doctor_profiles_council_reg_verified"));
 
         assertThrows(CustomException.class, () -> service.adminRecordDecision(
                 admin, profile, new AdminDecisionRequest(
                         AdminDecision.APPROVE, "Looks valid", "REF-2", null)));
         verify(doctorProfileDao).saveAndFlush(any());
+    }
+
+    @Test
+    void rethrowsNonUniqueDataIntegrityViolationInsteadOfMaskingAsDuplicate() {
+        User admin = new User();
+        admin.setId(99L);
+        DoctorProfile profile = DoctorProfile.builder()
+                .uuid("doc-4")
+                .status(DoctorStatus.UNDER_REVIEW)
+                .registrationCouncilId(1L)
+                .registrationNumber("MSVC-456")
+                .registrationNumberNormalized("MSVC456")
+                .build();
+        when(doctorProfileDao.saveAndFlush(any()))
+                .thenThrow(new DataIntegrityViolationException("violates check constraint doctor_profiles_registration_verification_status_check"));
+
+        assertThrows(DataIntegrityViolationException.class, () -> service.adminRecordDecision(
+                admin, profile, new AdminDecisionRequest(
+                        AdminDecision.APPROVE, "Looks valid", "REF-3", null)));
     }
 }

@@ -399,6 +399,9 @@ public class VeterinaryRegistrationVerificationServiceImpl implements Veterinary
             profile.setRegistrationEvidenceReference(evidenceReference);
             return saved;
         } catch (DataIntegrityViolationException e) {
+            if (!isUniqueConstraintViolation(e)) {
+                throw e;
+            }
             throw new CustomException(
                     "Concurrent duplicate registration conflict detected. Refresh and reconcile before approving.",
                     HttpStatus.CONFLICT);
@@ -615,6 +618,9 @@ public class VeterinaryRegistrationVerificationServiceImpl implements Veterinary
             applyResultToProfile(profile, saved);
             return saved;
         } catch (DataIntegrityViolationException e) {
+            if (!isUniqueConstraintViolation(e)) {
+                throw e;
+            }
             log.warn("Concurrent duplicate registration conflict for profile {}", profile.getUuid());
             VeterinaryCouncil council = result.councilId() == null ? null
                     : registryDao.findCouncilById(result.councilId()).orElse(null);
@@ -742,6 +748,25 @@ public class VeterinaryRegistrationVerificationServiceImpl implements Veterinary
             return override.trim().replaceAll("\\s+", " ");
         }
         return VeterinarianNameMatcher.joinName(firstName, lastName);
+    }
+
+    private static boolean isUniqueConstraintViolation(Throwable error) {
+        for (Throwable cur = error; cur != null; cur = cur.getCause()) {
+            if (cur instanceof java.sql.SQLException sqlEx && "23505".equals(sqlEx.getSQLState())) {
+                return true;
+            }
+            String msg = cur.getMessage();
+            if (msg != null) {
+                String lower = msg.toLowerCase(java.util.Locale.ROOT);
+                if (lower.contains("uk_doctor_profiles_council_reg_verified")
+                        || lower.contains("duplicate key")
+                        || lower.contains("unique constraint")
+                        || lower.contains("unique index")) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private <T> T runInRequiresNew(Supplier<T> action) {

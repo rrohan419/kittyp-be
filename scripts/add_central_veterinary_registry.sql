@@ -190,8 +190,10 @@ ALTER TABLE doctor_profiles
     ADD COLUMN IF NOT EXISTS registration_decided_at                TIMESTAMP,
     ADD COLUMN IF NOT EXISTS registration_decision_reason           TEXT;
 
--- Remove old Phase 1 column-level index only if replaced by scoped index below.
+-- Remove old Phase 1 column-level index and any stale Hibernate enum CHECK constraint.
 DROP INDEX IF EXISTS uk_doctor_profiles_msvc_reg_num_normalized;
+ALTER TABLE doctor_profiles
+    DROP CONSTRAINT IF EXISTS doctor_profiles_registration_verification_status_check;
 
 CREATE INDEX IF NOT EXISTS idx_doctor_profiles_council_reg_norm
     ON doctor_profiles (registration_council_id, registration_number_normalized)
