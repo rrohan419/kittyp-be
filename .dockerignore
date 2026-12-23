@@ -1,0 +1,12 @@
+.git
+.gitignore
+.tmp
+target
+*.md
+.cursor
+.cursorrules
+src/main/resources/application-local.properties
+src/main/resources/application-local.yml
+scripts/*.py
+.env
+.env.*
