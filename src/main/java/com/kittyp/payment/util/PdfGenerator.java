@@ -3,6 +3,7 @@
  */
 package com.kittyp.payment.util;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -15,7 +16,6 @@ import org.springframework.stereotype.Service;
 import org.thymeleaf.context.Context;
 import org.thymeleaf.spring6.SpringTemplateEngine;
 
-import com.itextpdf.io.source.ByteArrayOutputStream;
 import com.kittyp.payment.model.InvoiceData;
 import com.openhtmltopdf.pdfboxout.PdfRendererBuilder;
 
@@ -34,6 +34,8 @@ public class PdfGenerator {
 
 	/** Font family registered for Unicode (includes Indian Rupee ₹). */
 	public static final String UNICODE_FONT_FAMILY = "KittypInvoice";
+
+	private volatile File cachedUnicodeFont;
 
 	public byte[] generateInvoicePdf(InvoiceData data) {
 		return generatePdf("invoice-template.html", "invoice", data);
@@ -78,6 +80,19 @@ public class PdfGenerator {
 	}
 
 	private File resolveUnicodeFontFile() {
+		File cached = cachedUnicodeFont;
+		if (cached != null && cached.isFile()) {
+			return cached;
+		}
+		synchronized (this) {
+			if (cachedUnicodeFont == null || !cachedUnicodeFont.isFile()) {
+				cachedUnicodeFont = loadUnicodeFontFile();
+			}
+			return cachedUnicodeFont;
+		}
+	}
+
+	private File loadUnicodeFontFile() {
 		// 1) Bundled classpath font (preferred for all environments)
 		File bundled = copyClasspathFont("fonts/NotoSans-Regular.ttf");
 		if (bundled != null) {
