@@ -30,13 +30,10 @@ public class TwilioSmsService implements SmsService {
 		// Placeholder until Twilio SDK dependency is added — still routes "to the phone"
 		// and fails loudly if misconfigured rather than silently emailing.
 		if (accountSid == null || accountSid.isBlank() || fromNumber == null || fromNumber.isBlank()) {
-			log.warn("Twilio configured incompletely; falling back to log for phone={}", phoneNumber);
-			log.info("SMS OTP to phone={} code={}", phoneNumber, code);
+			log.warn("Twilio configured incompletely; OTP dispatch skipped (SDK wire-up pending)");
 			return;
 		}
-		log.info("Twilio SMS OTP queued to phone={} from={} (SDK wire-up pending; code logged for ops)",
-				phoneNumber, fromNumber);
-		log.info("SMS OTP to phone={} code={}", phoneNumber, code);
+		log.info("Twilio SMS OTP queued from={} (SDK wire-up pending)", fromNumber);
 		// Suppress unused warning until SDK is wired
 		if (authToken == null) {
 			log.debug("Twilio auth token empty");

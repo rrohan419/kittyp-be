@@ -106,7 +106,6 @@ public class ZeptoMailServiceImpl implements ZeptoMailService {
 	public void sendPasswordResetCode(String email) {
 		User user = userDao.userByEmail(email);
 		String code = verificationCodeService.generateCode(user.getUuid());
-		System.out.println("code = " + code);
 
 		ZeptoMailDto mailDto = new ZeptoMailDto();
 		mailDto.setMergeInfo(Map.of("customer_name", user.getFirstName(), "reset_code",

@@ -126,7 +126,7 @@ public class FcmPushNotificationServiceImpl implements FcmPushNotificationServic
     private void handleMessagingFailure(FirebaseMessagingException e, String fcmToken) {
         MessagingErrorCode code = e.getMessagingErrorCode();
         if (code == MessagingErrorCode.UNREGISTERED || code == MessagingErrorCode.INVALID_ARGUMENT) {
-            log.warn("Invalid FCM token, removing: {}", fcmToken);
+            log.warn("Invalid FCM token detected (code={}), removing", code);
             try {
                 fcmTokenDao.deleteByToken(fcmToken);
             } catch (Exception cleanupError) {
