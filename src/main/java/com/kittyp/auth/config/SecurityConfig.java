@@ -15,6 +15,9 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.util.matcher.AntPathRequestMatcher;
+
+import jakarta.servlet.DispatcherType;
 
 import com.kittyp.auth.util.AuthEntryPointJwt;
 import com.kittyp.auth.util.AuthenticationFilter;
@@ -57,6 +60,8 @@ public class SecurityConfig {
 				.exceptionHandling(exception -> exception.authenticationEntryPoint(authEntryPointJwt)
 						.accessDeniedHandler(accessDeniedHandler))
 				.authorizeHttpRequests(auth -> auth
+						.requestMatchers(request -> request.getDispatcherType() == DispatcherType.ERROR
+								&& AntPathRequestMatcher.antMatcher("/error").matches(request)).permitAll()
 						.requestMatchers("/api/v1/auth/**").permitAll()
 						.requestMatchers("/api/v1/public/**").permitAll()
 						.requestMatchers(HttpMethod.GET, "/api/v1/product/**").permitAll()
