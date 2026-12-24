@@ -82,10 +82,7 @@ public class DoctorProfileController {
                 ? null : veterinaryRegistryDao.findCouncilById(profile.getRegistrationCouncilId()).orElse(null);
         VeterinaryRegistryRecord registryRecord = profile.getRegistrationRegistryRecordId() == null
                 ? null : veterinaryRegistryDao.findRecordById(profile.getRegistrationRegistryRecordId()).orElse(null);
-        boolean freshnessWarning = council != null
-                && (council.getLastSuccessfulSyncAt() == null
-                        || council.getLastSuccessfulSyncAt().plusDays(Math.max(1, council.getFreshnessDays()))
-                                .isBefore(LocalDateTime.now()));
+        boolean freshnessWarning = council != null && council.isStaleAt(LocalDateTime.now());
 
         DoctorVerificationModel model = new DoctorVerificationModel(
                 profile.getUuid(),

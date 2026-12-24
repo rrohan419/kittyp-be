@@ -308,10 +308,7 @@ public class AdminDoctorController {
         VeterinaryCouncil council = resolveCouncilCached(p.getRegistrationCouncilId(), councilCache);
         VeterinaryRegistryRecord registryRecord = p.getRegistrationRegistryRecordId() == null
                 ? null : veterinaryRegistryDao.findRecordById(p.getRegistrationRegistryRecordId()).orElse(null);
-        boolean freshnessWarning = council != null
-                && (council.getLastSuccessfulSyncAt() == null
-                        || council.getLastSuccessfulSyncAt().plusDays(Math.max(1, council.getFreshnessDays()))
-                                .isBefore(LocalDateTime.now()));
+        boolean freshnessWarning = council != null && council.isStaleAt(LocalDateTime.now());
         return new DoctorVerificationModel(
                 p.getUuid(),
                 user != null ? user.getFirstName() : "",

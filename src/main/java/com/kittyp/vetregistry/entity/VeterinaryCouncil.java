@@ -70,4 +70,9 @@ public class VeterinaryCouncil extends BaseEntity {
 
     @Column(name = "last_successful_sync_at")
     private LocalDateTime lastSuccessfulSyncAt;
+
+    public boolean isStaleAt(LocalDateTime now) {
+        return lastSuccessfulSyncAt == null
+                || lastSuccessfulSyncAt.plusDays(Math.max(1, freshnessDays)).isBefore(now);
+    }
 }

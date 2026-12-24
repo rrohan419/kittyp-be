@@ -351,89 +351,27 @@ public class RegistrySyncServiceImpl implements RegistrySyncService {
                 conflicts++;
                 String detail = truncate(describeConflict(candidates), 1000);
                 if (existing == null) {
-                    VeterinaryRegistryRecord rec = registryDao.saveRecord(VeterinaryRegistryRecord.builder()
-                            .council(council)
-                            .registrationNumberRaw(winner.regNoRaw)
-                            .registrationNumberNormalized(winner.regNoNormalized)
-                            .registeredNameRaw(winner.nameRaw)
-                            .registeredNameNormalized(winner.nameNormalized)
-                            .registrationCategory(winner.category)
-                            .officialStatusRaw(winner.statusRaw)
-                            .officialStatusNormalized(winner.statusNormalized)
-                            .sourceRecordId(winner.sourceRecordId)
-                            .presentInLatestSync(true)
-                            .hasSourceConflict(true)
-                            .conflictDetails(detail)
-                            .firstImportedAt(now)
-                            .lastSeenAt(now)
-                            .lastSourceVerifiedAt(now)
-                            .lastChangeDetectedAt(now)
-                            .build());
-                    historyToSave.add(VeterinaryRegistryRecordHistory.builder()
-                            .registryRecord(rec)
-                            .syncRun(syncRun)
-                            .changeType(HistoryChangeType.CONFLICT_DETECTED)
-                            .newNameRaw(winner.nameRaw)
-                            .newStatusRaw(winner.statusRaw)
-                            .newCategory(winner.category)
-                            .newPresentFlag(true)
-                            .details(detail)
-                            .detectedAt(now)
-                            .build());
+                    VeterinaryRegistryRecord rec = createRecord(council, winner, true, detail, now);
+                    historyToSave.add(history(rec, syncRun, HistoryChangeType.CONFLICT_DETECTED,
+                            null, winner.nameRaw, winner.statusRaw, winner.category, true, detail, now));
                     inserted++;
                 } else {
+                    historyToSave.add(history(existing, syncRun, HistoryChangeType.CONFLICT_DETECTED,
+                            existing, winner.nameRaw, winner.statusRaw, winner.category, true, detail, now));
                     existing.setHasSourceConflict(true);
                     existing.setConflictDetails(detail);
                     existing.setLastSeenAt(now);
                     existing.setPresentInLatestSync(true);
                     existing.setLastChangeDetectedAt(now);
                     toSave.add(existing);
-                    historyToSave.add(VeterinaryRegistryRecordHistory.builder()
-                            .registryRecord(existing)
-                            .syncRun(syncRun)
-                            .changeType(HistoryChangeType.CONFLICT_DETECTED)
-                            .previousNameRaw(existing.getRegisteredNameRaw())
-                            .newNameRaw(winner.nameRaw)
-                            .previousStatusRaw(existing.getOfficialStatusRaw())
-                            .newStatusRaw(winner.statusRaw)
-                            .previousCategory(existing.getRegistrationCategory())
-                            .newCategory(winner.category)
-                            .previousPresentFlag(true)
-                            .newPresentFlag(true)
-                            .details(detail)
-                            .detectedAt(now)
-                            .build());
                 }
                 continue;
             }
 
             if (existing == null) {
-                VeterinaryRegistryRecord rec = registryDao.saveRecord(VeterinaryRegistryRecord.builder()
-                        .council(council)
-                        .registrationNumberRaw(winner.regNoRaw)
-                        .registrationNumberNormalized(winner.regNoNormalized)
-                        .registeredNameRaw(winner.nameRaw)
-                        .registeredNameNormalized(winner.nameNormalized)
-                        .registrationCategory(winner.category)
-                        .officialStatusRaw(winner.statusRaw)
-                        .officialStatusNormalized(winner.statusNormalized)
-                        .sourceRecordId(winner.sourceRecordId)
-                        .presentInLatestSync(true)
-                        .hasSourceConflict(false)
-                        .firstImportedAt(now)
-                        .lastSeenAt(now)
-                        .lastSourceVerifiedAt(now)
-                        .build());
-                historyToSave.add(VeterinaryRegistryRecordHistory.builder()
-                        .registryRecord(rec)
-                        .syncRun(syncRun)
-                        .changeType(HistoryChangeType.CREATED)
-                        .newNameRaw(winner.nameRaw)
-                        .newStatusRaw(winner.statusRaw)
-                        .newCategory(winner.category)
-                        .newPresentFlag(true)
-                        .detectedAt(now)
-                        .build());
+                VeterinaryRegistryRecord rec = createRecord(council, winner, false, null, now);
+                historyToSave.add(history(rec, syncRun, HistoryChangeType.CREATED,
+                        null, winner.nameRaw, winner.statusRaw, winner.category, true, null, now));
                 inserted++;
                 continue;
             }
@@ -446,21 +384,9 @@ public class RegistrySyncServiceImpl implements RegistrySyncService {
                     || existing.isHasSourceConflict();
 
             if (wasMissing || changed) {
-                HistoryChangeType changeType = wasMissing ? HistoryChangeType.REAPPEARED : HistoryChangeType.UPDATED;
-                historyToSave.add(VeterinaryRegistryRecordHistory.builder()
-                        .registryRecord(existing)
-                        .syncRun(syncRun)
-                        .changeType(changeType)
-                        .previousNameRaw(existing.getRegisteredNameRaw())
-                        .newNameRaw(winner.nameRaw)
-                        .previousStatusRaw(existing.getOfficialStatusRaw())
-                        .newStatusRaw(winner.statusRaw)
-                        .previousCategory(existing.getRegistrationCategory())
-                        .newCategory(winner.category)
-                        .previousPresentFlag(existing.isPresentInLatestSync())
-                        .newPresentFlag(true)
-                        .detectedAt(now)
-                        .build());
+                historyToSave.add(history(existing, syncRun,
+                        wasMissing ? HistoryChangeType.REAPPEARED : HistoryChangeType.UPDATED,
+                        existing, winner.nameRaw, winner.statusRaw, winner.category, true, null, now));
                 existing.setRegisteredNameRaw(winner.nameRaw);
                 existing.setRegisteredNameNormalized(winner.nameNormalized);
                 existing.setRegistrationCategory(winner.category);
@@ -486,17 +412,8 @@ public class RegistrySyncServiceImpl implements RegistrySyncService {
                 absent.setPresentInLatestSync(false);
                 absent.setLastChangeDetectedAt(now);
                 toSave.add(absent);
-                historyToSave.add(VeterinaryRegistryRecordHistory.builder()
-                        .registryRecord(absent)
-                        .syncRun(syncRun)
-                        .changeType(HistoryChangeType.MISSING_FROM_SYNC)
-                        .previousNameRaw(absent.getRegisteredNameRaw())
-                        .previousStatusRaw(absent.getOfficialStatusRaw())
-                        .previousCategory(absent.getRegistrationCategory())
-                        .previousPresentFlag(true)
-                        .newPresentFlag(false)
-                        .detectedAt(now)
-                        .build());
+                historyToSave.add(history(absent, syncRun, HistoryChangeType.MISSING_FROM_SYNC,
+                        absent, null, null, null, false, null, now));
                 missing++;
             }
         }
@@ -546,12 +463,51 @@ public class RegistrySyncServiceImpl implements RegistrySyncService {
         };
     }
 
+    private VeterinaryRegistryRecord createRecord(
+            VeterinaryCouncil council, NormalizedCandidate row, boolean conflict, String conflictDetail, LocalDateTime now) {
+        return registryDao.saveRecord(VeterinaryRegistryRecord.builder()
+                .council(council)
+                .registrationNumberRaw(row.regNoRaw)
+                .registrationNumberNormalized(row.regNoNormalized)
+                .registeredNameRaw(row.nameRaw)
+                .registeredNameNormalized(row.nameNormalized)
+                .registrationCategory(row.category)
+                .officialStatusRaw(row.statusRaw)
+                .officialStatusNormalized(row.statusNormalized)
+                .sourceRecordId(row.sourceRecordId)
+                .presentInLatestSync(true)
+                .hasSourceConflict(conflict)
+                .conflictDetails(conflictDetail)
+                .firstImportedAt(now)
+                .lastSeenAt(now)
+                .lastSourceVerifiedAt(now)
+                .lastChangeDetectedAt(conflict ? now : null)
+                .build());
+    }
+
+    private static VeterinaryRegistryRecordHistory history(
+            VeterinaryRegistryRecord rec, VeterinaryRegistrySyncRun run, HistoryChangeType type,
+            VeterinaryRegistryRecord prev, String newName, String newStatus, String newCat,
+            boolean newPresent, String details, LocalDateTime now) {
+        return VeterinaryRegistryRecordHistory.builder()
+                .registryRecord(rec)
+                .syncRun(run)
+                .changeType(type)
+                .previousNameRaw(prev != null ? prev.getRegisteredNameRaw() : null)
+                .newNameRaw(newName)
+                .previousStatusRaw(prev != null ? prev.getOfficialStatusRaw() : null)
+                .newStatusRaw(newStatus)
+                .previousCategory(prev != null ? prev.getRegistrationCategory() : null)
+                .newCategory(newCat)
+                .previousPresentFlag(prev != null ? prev.isPresentInLatestSync() : null)
+                .newPresentFlag(newPresent)
+                .details(details)
+                .detectedAt(now)
+                .build();
+    }
+
     static boolean isStale(VeterinaryCouncil council, LocalDateTime now) {
-        if (council == null || council.getLastSuccessfulSyncAt() == null) {
-            return true;
-        }
-        int days = Math.max(1, council.getFreshnessDays());
-        return council.getLastSuccessfulSyncAt().plusDays(days).isBefore(now);
+        return council == null || council.isStaleAt(now);
     }
 
     private static boolean hasConflict(List<NormalizedCandidate> candidates) {

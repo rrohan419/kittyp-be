@@ -1,9 +1,11 @@
 package com.kittyp.vetregistry.service;
 
+import java.sql.SQLException;
 import java.time.LocalDateTime;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -49,8 +51,8 @@ import com.kittyp.vetregistry.util.VeterinarianNameMatcher;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * Verifies doctor registrations primarily against KittyP's local central veterinary registry.
- * Never calls external council websites during signup/settings/admin verification.
+ * Verifies doctor registrations against KittyP's local central veterinary registry.
+ * Separate from DoctorStatus, checklist booleans, and shared User names.
  */
 @Slf4j
 @Service
@@ -58,11 +60,7 @@ public class VeterinaryRegistrationVerificationServiceImpl implements Veterinary
 
     private static final int SIGNUP_RATE_LIMIT_PER_MIN = 10;
 
-    /**
-     * Only confirmed MATCH / VERIFIED claims lock a (council_id, normalized_reg_no).
-     * MANUAL_REVIEW_REQUIRED is intentionally excluded so unresolved reviews never lock
-     * out the legitimate veterinarian.
-     */
+    /** Only confirmed MATCH / VERIFIED claims lock a (council_id, normalized_reg_no). */
     static final Set<VerificationStatus> CLAIMING_STATUSES = EnumSet.of(
             VerificationStatus.MATCH, VerificationStatus.VERIFIED);
 
@@ -106,65 +104,47 @@ public class VeterinaryRegistrationVerificationServiceImpl implements Veterinary
         String key = (clientIp == null || clientIp.isBlank()) ? "unknown" : clientIp.trim();
         AtomicInteger counter = rateLimitCache.get(key, k -> new AtomicInteger(0));
         if (counter != null && counter.incrementAndGet() > SIGNUP_RATE_LIMIT_PER_MIN) {
-            throw new CustomException(
-                    "Too many registration verification attempts. Please wait a minute and try again.",
+            throw new CustomException("Too many registration verification attempts. Please wait a minute.",
                     HttpStatus.TOO_MANY_REQUESTS);
         }
     }
 
     @Override
-    public VerificationResult previewForSignup(VerifyRequest request) {
-        return evaluate(
-                request.councilCode(),
-                request.stateUtCode(),
-                request.registrationNumber(),
-                request.firstName(),
-                request.lastName(),
-                request.registeredName(),
-                null);
+    public VerificationResult previewForSignup(VerifyRequest r) {
+        return evaluate(r.councilCode(), r.stateUtCode(), r.registrationNumber(),
+                r.firstName(), r.lastName(), r.registeredName(), null);
     }
 
     @Override
     public VerificationResult prepareForSignup(
-            String councilCode,
-            String stateUtCode,
-            String registrationNumber,
-            String firstName,
-            String lastName,
-            String registeredNameOverride,
-            Long existingUserId) {
-        String submittedName = resolveSubmittedName(firstName, lastName, registeredNameOverride);
+            String councilCode, String stateUtCode, String registrationNumber,
+            String firstName, String lastName, String registeredNameOverride, Long existingUserId) {
         try {
             return evaluate(councilCode, stateUtCode, registrationNumber,
                     firstName, lastName, registeredNameOverride, existingUserId);
         } catch (RuntimeException e) {
             log.warn("Central registry signup preparation failed: {}", e.getClass().getSimpleName());
-            return buildResult(null, null, safeTrim(registrationNumber), null,
+            String name = submittedName(firstName, lastName, registeredNameOverride);
+            return result(null, null, trim(registrationNumber), null, name,
                     VerificationStatus.SOURCE_UNAVAILABLE, "REGISTRY_LOOKUP_ERROR",
-                    submittedName, null, null,
-                    false, false, false, true, false, LocalDateTime.now(), null,
-                    "Registration verification is temporarily unavailable. Signup can continue and verification remains pending.");
+                    null, false, false, false, true, false, LocalDateTime.now(), null,
+                    "Registration verification is temporarily unavailable. Signup can continue.");
         }
     }
 
     @Override
     public void applySignupVerification(
-            DoctorProfile savedProfile,
-            String submittedName,
-            VerificationResult evaluatedResult,
-            boolean confirmOfficialDisplayName) {
-        if (savedProfile == null || evaluatedResult == null) {
-            return;
-        }
+            DoctorProfile savedProfile, String submittedName,
+            VerificationResult evaluated, boolean confirmOfficialDisplayName) {
+        if (savedProfile == null || evaluated == null) return;
         Runnable persist = () -> {
-            VerificationResult toSave = evaluatedResult;
-            if (confirmOfficialDisplayName
-                    && evaluatedResult.status() == VerificationStatus.NAME_MISMATCH
-                    && evaluatedResult.exactNumberMatched()
-                    && !evaluatedResult.duplicateConflict()
-                    && hasText(evaluatedResult.officialSourceName())) {
-                toSave = buildConfirmedNameResult(evaluatedResult, submittedName, LocalDateTime.now());
-            }
+            VerificationResult toSave = (confirmOfficialDisplayName
+                    && evaluated.status() == VerificationStatus.NAME_MISMATCH
+                    && evaluated.exactNumberMatched()
+                    && !evaluated.duplicateConflict()
+                    && hasText(evaluated.officialSourceName()))
+                    ? confirmDisplayName(evaluated, submittedName, LocalDateTime.now())
+                    : evaluated;
             saveWithDuplicateGuard(savedProfile, toSave, null);
         };
         if (TransactionSynchronizationManager.isSynchronizationActive() && requiresNewTx != null) {
@@ -174,7 +154,7 @@ public class VeterinaryRegistrationVerificationServiceImpl implements Veterinary
                     try {
                         persist.run();
                     } catch (RuntimeException e) {
-                        log.warn("Deferred registry verification save failed for profile {}: {}",
+                        log.warn("Deferred registry verification save failed for {}: {}",
                                 savedProfile.getUuid(), e.getClass().getSimpleName());
                     }
                 }
@@ -185,410 +165,404 @@ public class VeterinaryRegistrationVerificationServiceImpl implements Veterinary
     }
 
     @Override
-    public VerificationResult verifyForDoctor(User actor, DoctorProfile profile, SelfVerifyRequest request) {
-        String rawInput = (request != null && hasText(request.registrationNumber()))
-                ? request.registrationNumber().trim()
-                : safeTrim(profile.getRegistrationNumber());
-        String councilCode = request != null ? request.councilCode() : null;
-        String stateUtCode = request != null ? request.stateUtCode() : null;
-        String registeredNameOverride = request != null ? request.registeredName() : null;
+    public VerificationResult verifyForDoctor(User actor, DoctorProfile profile, SelfVerifyRequest req) {
+        String raw = (req != null && hasText(req.registrationNumber()))
+                ? req.registrationNumber().trim()
+                : trim(profile.getRegistrationNumber());
+        String councilCode = req != null ? req.councilCode() : null;
+        String stateUtCode = req != null ? req.stateUtCode() : null;
+        VeterinaryCouncil existing = findCouncil(profile.getRegistrationCouncilId());
+        VeterinaryCouncil target = resolveCouncil(councilCode, stateUtCode);
+        if (target == null && !hasText(councilCode) && !hasText(stateUtCode)) target = existing;
 
-        VeterinaryCouncil existingCouncil = profile.getRegistrationCouncilId() == null
-                ? null
-                : registryDao.findCouncilById(profile.getRegistrationCouncilId()).orElse(null);
-        VeterinaryCouncil targetCouncil = resolveCouncil(councilCode, stateUtCode);
-        if (targetCouncil == null && !hasText(councilCode) && !hasText(stateUtCode)) {
-            targetCouncil = existingCouncil;
-        }
-
-        String nextNorm = RegistrationNumberNormalizer.normalizeForCouncil(targetCouncil, rawInput);
-        String prevNorm = RegistrationNumberNormalizer.normalizeForCouncil(existingCouncil, profile.getRegistrationNumber());
-        boolean identityChanged = !Objects.equals(
-                existingCouncil != null ? existingCouncil.getId() : null,
-                targetCouncil != null ? targetCouncil.getId() : null)
-                || !Objects.equals(prevNorm, nextNorm);
-
-        if (identityChanged && (profile.getStatus() == DoctorStatus.VERIFIED
+        boolean changed = !Objects.equals(existing != null ? existing.getId() : null,
+                target != null ? target.getId() : null)
+                || !Objects.equals(
+                        RegistrationNumberNormalizer.normalizeForCouncil(existing, profile.getRegistrationNumber()),
+                        RegistrationNumberNormalizer.normalizeForCouncil(target, raw));
+        if (changed && (profile.getStatus() == DoctorStatus.VERIFIED
                 || profile.getStatus() == DoctorStatus.PUBLISHED)) {
-            throw new CustomException(
-                    "Registration details cannot be changed after approval. Contact admin for assistance.",
-                    HttpStatus.BAD_REQUEST);
+            throw new CustomException("Registration details cannot be changed after approval.", HttpStatus.BAD_REQUEST);
         }
 
         User owner = profile.getUser() != null ? profile.getUser() : actor;
         VerificationResult evaluated = evaluate(
-                targetCouncil != null ? targetCouncil.getCouncilCode() : councilCode,
-                stateUtCode,
-                rawInput,
-                owner.getFirstName(),
-                owner.getLastName(),
-                registeredNameOverride,
-                actor.getId());
-        return saveWithDuplicateGuard(profile, evaluated, identityChanged ? rawInput : null);
+                target != null ? target.getCouncilCode() : councilCode, stateUtCode, raw,
+                owner.getFirstName(), owner.getLastName(),
+                req != null ? req.registeredName() : null, actor.getId());
+        return saveWithDuplicateGuard(profile, evaluated, changed ? raw : null);
     }
 
     @Override
-    public VerificationResult resolveNameMismatch(User actor, DoctorProfile profile, NameResolutionRequest request) {
+    public VerificationResult resolveNameMismatch(User actor, DoctorProfile profile, NameResolutionRequest req) {
         if (profile.getRegistrationVerificationStatus() != VerificationStatus.NAME_MISMATCH
                 || !hasText(profile.getRegistrationSourceName())
                 || !hasText(profile.getRegistrationNumberNormalized())) {
             throw new CustomException("No pending name mismatch is available to resolve.", HttpStatus.BAD_REQUEST);
         }
-        VeterinaryCouncil council = profile.getRegistrationCouncilId() == null
-                ? null
-                : registryDao.findCouncilById(profile.getRegistrationCouncilId()).orElse(null);
+        VeterinaryCouncil council = findCouncil(profile.getRegistrationCouncilId());
         VeterinaryRegistryRecord record = profile.getRegistrationRegistryRecordId() == null
-                ? null
-                : registryDao.findRecordById(profile.getRegistrationRegistryRecordId()).orElse(null);
-
-        String normalized = profile.getRegistrationNumberNormalized();
-        String submittedName = hasText(profile.getRegistrationSubmittedNameSnapshot())
+                ? null : registryDao.findRecordById(profile.getRegistrationRegistryRecordId()).orElse(null);
+        String norm = profile.getRegistrationNumberNormalized();
+        String name = hasText(profile.getRegistrationSubmittedNameSnapshot())
                 ? profile.getRegistrationSubmittedNameSnapshot()
                 : VeterinarianNameMatcher.joinName(actor.getFirstName(), actor.getLastName());
+        LocalDateTime now = LocalDateTime.now();
 
         if (council != null && doctorProfileDao.existsActiveRegistrationClaimConflict(
-                council.getId(), normalized, CLAIMING_STATUSES, actor.getId())) {
+                council.getId(), norm, CLAIMING_STATUSES, actor.getId())) {
             return saveWithDuplicateGuard(profile,
-                    duplicateResult(council, profile.getRegistrationNumber(), normalized, submittedName,
-                            "DUPLICATE_CONFLICT", LocalDateTime.now()),
-                    null);
+                    duplicate(council, profile.getRegistrationNumber(), norm, name, "DUPLICATE_CONFLICT", now), null);
         }
 
-        LocalDateTime now = LocalDateTime.now();
-        VerificationResult currentEvidence = buildResult(council, record,
-                profile.getRegistrationNumber(), normalized, VerificationStatus.NAME_MISMATCH, "NAME_MISMATCH",
-                submittedName, profile.getRegistrationSourceName(), profile.getRegisteredDisplayName(),
-                false, true, RegistrySyncServiceImpl.isStale(council, now), true, false, now, null, null);
-
-        VerificationResult result = request.action() == NameResolutionAction.CONFIRM_OFFICIAL_NAME
-                ? buildConfirmedNameResult(currentEvidence, submittedName, now)
-                : buildResult(council, record, profile.getRegistrationNumber(), normalized,
+        VerificationResult base = result(council, record, profile.getRegistrationNumber(), norm, name,
+                VerificationStatus.NAME_MISMATCH, "NAME_MISMATCH", profile.getRegistrationSourceName(),
+                profile.getRegisteredDisplayName(),
+                false, true, isStale(council, now), true, false, now, null, null);
+        VerificationResult next = req.action() == NameResolutionAction.CONFIRM_OFFICIAL_NAME
+                ? confirmDisplayName(base, name, now)
+                : result(council, record, profile.getRegistrationNumber(), norm, name,
                         VerificationStatus.MANUAL_REVIEW_REQUIRED, "DOCTOR_REQUESTED_REVIEW",
-                        submittedName, profile.getRegistrationSourceName(), profile.getRegisteredDisplayName(),
-                        false, true, RegistrySyncServiceImpl.isStale(council, now), true, false, now, null,
+                        profile.getRegistrationSourceName(),
+                        profile.getRegisteredDisplayName(), false, true, isStale(council, now), true, false, now, null,
                         "Admin review requested for the name mismatch.");
-        return saveWithDuplicateGuard(profile, result, null);
+        return saveWithDuplicateGuard(profile, next, null);
     }
 
     @Override
-    public void resetIfRegistrationChanged(
-            DoctorProfile profile, Long previousCouncilId, String previousRaw,
+    public void resetIfRegistrationChanged(DoctorProfile profile, Long prevCouncilId, String prevRaw,
             Long nextCouncilId, String nextRaw) {
-        VeterinaryCouncil prevCouncil = previousCouncilId == null
-                ? null : registryDao.findCouncilById(previousCouncilId).orElse(null);
-        VeterinaryCouncil nextCouncil = nextCouncilId == null
-                ? null : registryDao.findCouncilById(nextCouncilId).orElse(null);
-        String prevNorm = RegistrationNumberNormalizer.normalizeForCouncil(prevCouncil, previousRaw);
-        String nextNorm = RegistrationNumberNormalizer.normalizeForCouncil(nextCouncil, nextRaw);
-        if (!Objects.equals(previousCouncilId, nextCouncilId) || !Objects.equals(prevNorm, nextNorm)) {
+        String prevNorm = RegistrationNumberNormalizer.normalizeForCouncil(findCouncil(prevCouncilId), prevRaw);
+        String nextNorm = RegistrationNumberNormalizer.normalizeForCouncil(findCouncil(nextCouncilId), nextRaw);
+        if (!Objects.equals(prevCouncilId, nextCouncilId) || !Objects.equals(prevNorm, nextNorm)) {
             clearVerificationState(profile);
         }
     }
 
     @Override
     public VerificationResult adminRecheck(DoctorProfile profile) {
-        String raw = safeTrim(profile.getRegistrationNumber());
+        String raw = trim(profile.getRegistrationNumber());
         if (!hasText(raw)) {
             throw new CustomException("Doctor profile does not have a registration number.", HttpStatus.BAD_REQUEST);
         }
-        VeterinaryCouncil council = profile.getRegistrationCouncilId() == null
-                ? null : registryDao.findCouncilById(profile.getRegistrationCouncilId()).orElse(null);
-        Long ownerUserId = profile.getUser() != null ? profile.getUser().getId() : null;
-        String firstName = profile.getUser() != null ? profile.getUser().getFirstName() : null;
-        String lastName = profile.getUser() != null ? profile.getUser().getLastName() : null;
+        VeterinaryCouncil council = findCouncil(profile.getRegistrationCouncilId());
+        User owner = profile.getUser();
         VerificationResult evaluated = evaluate(
                 council != null ? council.getCouncilCode() : null,
                 council != null ? council.getStateUtCode() : null,
-                raw, firstName, lastName, profile.getRegisteredDisplayName(), ownerUserId);
+                raw, owner != null ? owner.getFirstName() : null, owner != null ? owner.getLastName() : null,
+                profile.getRegisteredDisplayName(), owner != null ? owner.getId() : null);
         return saveWithDuplicateGuard(profile, evaluated, null);
     }
 
     @Override
-    public VerificationResult adminRecordDecision(
-            User adminActor, DoctorProfile profile, AdminDecisionRequest request) {
-        String reason = safeTrim(request.reason());
-        String evidenceReference = safeTrim(request.evidenceReference());
-        VeterinaryCouncil council = profile.getRegistrationCouncilId() == null
-                ? null : registryDao.findCouncilById(profile.getRegistrationCouncilId()).orElse(null);
+    public VerificationResult adminRecordDecision(User admin, DoctorProfile profile, AdminDecisionRequest req) {
+        VeterinaryCouncil council = findCouncil(profile.getRegistrationCouncilId());
         VeterinaryRegistryRecord record = profile.getRegistrationRegistryRecordId() == null
                 ? null : registryDao.findRecordById(profile.getRegistrationRegistryRecordId()).orElse(null);
-        String normalized = council != null
+        String norm = council != null
                 ? RegistrationNumberNormalizer.normalizeForCouncil(council, profile.getRegistrationNumber())
                 : profile.getRegistrationNumberNormalized();
-        Long ownerUserId = profile.getUser() != null ? profile.getUser().getId() : null;
+        Long ownerId = profile.getUser() != null ? profile.getUser().getId() : null;
         LocalDateTime now = LocalDateTime.now();
 
-        VerificationStatus targetStatus;
-        String outcomeCode;
-        switch (request.decision()) {
+        VerificationStatus status = switch (req.decision()) {
             case APPROVE -> {
                 if (!RegistrationNumberNormalizer.hasValidCharacters(profile.getRegistrationNumber())) {
-                    throw new CustomException("Cannot approve registration without a valid registration number.",
-                            HttpStatus.BAD_REQUEST);
+                    throw new CustomException("Valid registration number required to approve.", HttpStatus.BAD_REQUEST);
                 }
-                if (council != null && normalized != null
-                        && doctorProfileDao.existsActiveRegistrationClaimConflict(
-                                council.getId(), normalized, CLAIMING_STATUSES, ownerUserId)) {
-                    throw new CustomException(
-                            "This registration number is already verified against another active KittyP doctor identity.",
-                            HttpStatus.CONFLICT);
+                if (council != null && norm != null && doctorProfileDao.existsActiveRegistrationClaimConflict(
+                        council.getId(), norm, CLAIMING_STATUSES, ownerId)) {
+                    throw new CustomException("Already verified against another active KittyP doctor.", HttpStatus.CONFLICT);
                 }
-                targetStatus = VerificationStatus.VERIFIED;
-                outcomeCode = "ADMIN_APPROVED";
+                yield VerificationStatus.VERIFIED;
             }
-            case REJECT -> {
-                targetStatus = VerificationStatus.REJECTED;
-                outcomeCode = "ADMIN_REJECTED";
-            }
-            case REQUIRE_REVIEW -> {
-                targetStatus = VerificationStatus.MANUAL_REVIEW_REQUIRED;
-                outcomeCode = "ADMIN_REQUIRED_REVIEW";
-            }
-            default -> throw new CustomException("Unsupported decision.", HttpStatus.BAD_REQUEST);
-        }
+            case REJECT -> VerificationStatus.REJECTED;
+            case REQUIRE_REVIEW -> VerificationStatus.MANUAL_REVIEW_REQUIRED;
+        };
+        String code = switch (status) {
+            case VERIFIED -> "ADMIN_APPROVED";
+            case REJECTED -> "ADMIN_REJECTED";
+            default -> "ADMIN_REQUIRED_REVIEW";
+        };
 
-        String displayName = hasText(request.registeredDisplayName())
-                ? request.registeredDisplayName().trim()
-                : (hasText(profile.getRegisteredDisplayName())
-                        ? profile.getRegisteredDisplayName()
-                        : profile.getRegistrationSourceName());
-        String submittedName = hasText(profile.getRegistrationSubmittedNameSnapshot())
+        String displayName = hasText(req.registeredDisplayName()) ? req.registeredDisplayName().trim()
+                : hasText(profile.getRegisteredDisplayName()) ? profile.getRegisteredDisplayName()
+                : profile.getRegistrationSourceName();
+        String name = hasText(profile.getRegistrationSubmittedNameSnapshot())
                 ? profile.getRegistrationSubmittedNameSnapshot()
-                : (profile.getUser() == null ? ""
-                        : VeterinarianNameMatcher.joinName(profile.getUser().getFirstName(), profile.getUser().getLastName()));
-        boolean hasSource = hasText(profile.getRegistrationSourceName());
-        boolean nameMatched = hasSource && VeterinarianNameMatcher.matches(submittedName, profile.getRegistrationSourceName());
-
-        VerificationResult result = buildResult(
-                council, record, profile.getRegistrationNumber(), normalized,
-                targetStatus, outcomeCode, submittedName, profile.getRegistrationSourceName(),
-                targetStatus == VerificationStatus.VERIFIED ? displayName : profile.getRegisteredDisplayName(),
-                nameMatched, hasSource, RegistrySyncServiceImpl.isStale(council, now),
-                targetStatus == VerificationStatus.MANUAL_REVIEW_REQUIRED, false,
+                : profile.getUser() == null ? ""
+                : VeterinarianNameMatcher.joinName(profile.getUser().getFirstName(), profile.getUser().getLastName());
+        boolean hasSrc = hasText(profile.getRegistrationSourceName());
+        VerificationResult res = result(council, record, profile.getRegistrationNumber(), norm, name,
+                status, code, profile.getRegistrationSourceName(),
+                status == VerificationStatus.VERIFIED ? displayName : profile.getRegisteredDisplayName(),
+                hasSrc && VeterinarianNameMatcher.matches(name, profile.getRegistrationSourceName()),
+                hasSrc, isStale(council, now), status == VerificationStatus.MANUAL_REVIEW_REQUIRED, false,
                 profile.getRegistrationCheckedAt() != null ? profile.getRegistrationCheckedAt() : now,
-                targetStatus == VerificationStatus.VERIFIED ? now : null,
-                "Admin recorded registration decision: " + targetStatus.name() + ".");
+                status == VerificationStatus.VERIFIED ? now : null,
+                "Admin recorded decision: " + status.name() + ".");
 
+        String reason = trim(req.reason());
+        String evidence = trim(req.evidenceReference());
         try {
             VerificationResult saved = runInRequiresNew(() -> {
-                DoctorProfile target = requiresNewTx != null
-                        ? doctorProfileDao.findByUuid(profile.getUuid())
-                        : profile;
-                applyResultToProfile(target, result);
-                target.setRegistrationDecidedByUserId(adminActor.getId());
-                target.setRegistrationDecidedAt(now);
-                target.setRegistrationDecisionReason(reason);
-                target.setRegistrationEvidenceReference(evidenceReference);
+                DoctorProfile target = requiresNewTx != null ? doctorProfileDao.findByUuid(profile.getUuid()) : profile;
+                applyDecision(target, res, admin.getId(), reason, evidence, now);
                 DoctorProfile persisted = doctorProfileDao.saveAndFlush(target);
-
                 registryDao.saveDecision(DoctorRegistrationDecision.builder()
                         .doctorProfileId(persisted.getId())
-                        .actorUserId(adminActor.getId())
-                        .decision(request.decision())
-                        .verificationStatus(targetStatus)
+                        .actorUserId(admin.getId())
+                        .decision(req.decision())
+                        .verificationStatus(status)
                         .reason(reason)
-                        .evidenceReference(evidenceReference)
-                        .registeredDisplayName(truncate(result.registeredDisplayName(), 255))
+                        .evidenceReference(evidence)
+                        .registeredDisplayName(truncate(res.registeredDisplayName(), 255))
                         .build());
-                return result;
+                return res;
             });
-            applyResultToProfile(profile, saved);
-            profile.setRegistrationDecidedByUserId(adminActor.getId());
-            profile.setRegistrationDecidedAt(now);
-            profile.setRegistrationDecisionReason(reason);
-            profile.setRegistrationEvidenceReference(evidenceReference);
+            applyDecision(profile, saved, admin.getId(), reason, evidence, now);
             return saved;
         } catch (DataIntegrityViolationException e) {
-            if (!isUniqueConstraintViolation(e)) {
-                throw e;
-            }
-            throw new CustomException(
-                    "Concurrent duplicate registration conflict detected. Refresh and reconcile before approving.",
+            if (!isUniqueViolation(e)) throw e;
+            throw new CustomException("Concurrent duplicate registration conflict. Refresh and reconcile.",
                     HttpStatus.CONFLICT);
         }
     }
 
     @Override
     public List<DecisionDto> getDecisionHistory(DoctorProfile profile) {
-        Map<Long, String> emailCache = new HashMap<>();
+        Map<Long, String> emails = new HashMap<>();
         return registryDao.findDecisionsByDoctorProfileId(profile.getId()).stream()
-                .map(d -> {
-                    String email = emailCache.computeIfAbsent(d.getActorUserId(),
-                            id -> userDao.findOptionalById(id).map(User::getEmail).orElse(null));
-                    return new DecisionDto(
-                            d.getId(),
-                            d.getDoctorProfileId(),
-                            d.getActorUserId(),
-                            email,
-                            d.getDecision(),
-                            d.getVerificationStatus(),
-                            d.getReason(),
-                            d.getEvidenceReference(),
-                            d.getRegisteredDisplayName(),
-                            d.getCreatedAt());
-                })
+                .map(d -> new DecisionDto(
+                        d.getId(), d.getDoctorProfileId(), d.getActorUserId(),
+                        emails.computeIfAbsent(d.getActorUserId(),
+                                id -> userDao.findOptionalById(id).map(User::getEmail).orElse(null)),
+                        d.getDecision(), d.getVerificationStatus(), d.getReason(),
+                        d.getEvidenceReference(), d.getRegisteredDisplayName(), d.getCreatedAt()))
                 .toList();
     }
 
     private VerificationResult evaluate(
-            String councilCode,
-            String stateUtCode,
-            String rawRegNo,
-            String firstName,
-            String lastName,
-            String registeredNameOverride,
-            Long excludeUserId) {
+            String councilCode, String stateUtCode, String rawRegNo,
+            String firstName, String lastName, String overrideName, Long excludeUserId) {
         LocalDateTime now = LocalDateTime.now();
-        String submitted = safeTrim(rawRegNo);
-        String submittedName = resolveSubmittedName(firstName, lastName, registeredNameOverride);
+        String raw = trim(rawRegNo);
+        String name = submittedName(firstName, lastName, overrideName);
         VeterinaryCouncil council = resolveCouncil(councilCode, stateUtCode);
 
         if (council == null || !council.isIntegrationEnabled()) {
-            String normalizedFallback = council == null ? null
-                    : RegistrationNumberNormalizer.normalizeForCouncil(council, submitted);
-            return buildResult(council, null, submitted, normalizedFallback,
-                    VerificationStatus.COUNCIL_NOT_INTEGRATED, "COUNCIL_NOT_INTEGRATED",
-                    submittedName, null, null,
+            String normFallback = council == null ? null : RegistrationNumberNormalizer.normalizeForCouncil(council, raw);
+            return result(council, null, raw, normFallback, name,
+                    VerificationStatus.COUNCIL_NOT_INTEGRATED, "COUNCIL_NOT_INTEGRATED", null,
                     false, false, false, true, false, now, null,
-                    "Automated verification is not yet available for the selected council. Signup can continue and your registration will be reviewed manually.");
+                    "Automated verification is not available for this council yet. Routed to manual review.");
         }
 
-        String normalized = RegistrationNumberNormalizer.normalizeForCouncil(council, submitted);
-        if (!RegistrationNumberNormalizer.isFormatResolvable(council, normalized)) {
-            return buildResult(council, null, submitted, normalized,
-                    VerificationStatus.MANUAL_REVIEW_REQUIRED, "UNRESOLVED_REG_NO_FORMAT",
-                    submittedName, null, null,
-                    false, false, RegistrySyncServiceImpl.isStale(council, now), true, false, now, null,
-                    "This registration number format could not be resolved safely for " + council.getCouncilName()
-                            + ". Routed for manual admin review.");
-        }
-
-        if (doctorProfileDao.existsActiveRegistrationClaimConflict(
-                council.getId(), normalized, CLAIMING_STATUSES, excludeUserId)) {
-            return duplicateResult(council, submitted, normalized, submittedName, "DUPLICATE_CONFLICT", now);
-        }
-
-        if (council.getLastSuccessfulSyncAt() == null) {
-            return buildResult(council, null, submitted, normalized,
-                    VerificationStatus.SOURCE_UNAVAILABLE, "REGISTRY_NOT_YET_SYNCED",
-                    submittedName, null, null,
-                    false, false, true, true, false, now, null,
-                    "The local registry for " + council.getCouncilName()
-                            + " has not completed its initial synchronization yet. Pending manual review.");
-        }
-
-        boolean stale = RegistrySyncServiceImpl.isStale(council, now);
-        var maybeRecord = registryDao.findRecordByCouncilAndNormalizedRegNo(council.getId(), normalized);
-        if (maybeRecord.isEmpty()) {
-            return buildResult(council, null, submitted, normalized,
-                    VerificationStatus.NOT_FOUND, "NO_EXACT_MATCH",
-                    submittedName, null, null,
+        String norm = RegistrationNumberNormalizer.normalizeForCouncil(council, raw);
+        boolean stale = isStale(council, now);
+        if (!RegistrationNumberNormalizer.isFormatResolvable(council, norm)) {
+            return result(council, null, raw, norm, name,
+                    VerificationStatus.MANUAL_REVIEW_REQUIRED, "UNRESOLVED_REG_NO_FORMAT", null,
                     false, false, stale, true, false, now, null,
-                    "No exact registration number match was found in KittyP's " + council.getCouncilName() + " registry.");
+                    "Registration number format could not be resolved safely for " + council.getCouncilName() + ".");
+        }
+        if (doctorProfileDao.existsActiveRegistrationClaimConflict(council.getId(), norm, CLAIMING_STATUSES, excludeUserId)) {
+            return duplicate(council, raw, norm, name, "DUPLICATE_CONFLICT", now);
+        }
+        if (council.getLastSuccessfulSyncAt() == null) {
+            return result(council, null, raw, norm, name,
+                    VerificationStatus.SOURCE_UNAVAILABLE, "REGISTRY_NOT_YET_SYNCED", null,
+                    false, false, true, true, false, now, null,
+                    "The local registry for " + council.getCouncilName() + " has not synced yet.");
         }
 
-        VeterinaryRegistryRecord record = maybeRecord.get();
-        if (record.isHasSourceConflict()) {
-            return buildResult(council, record, submitted, normalized,
-                    VerificationStatus.AMBIGUOUS, "SOURCE_CONFLICT",
-                    submittedName, record.getRegisteredNameRaw(), null,
+        var found = registryDao.findRecordByCouncilAndNormalizedRegNo(council.getId(), norm);
+        if (found.isEmpty()) {
+            return result(council, null, raw, norm, name,
+                    VerificationStatus.NOT_FOUND, "NO_EXACT_MATCH", null,
+                    false, false, stale, true, false, now, null,
+                    "No exact registration number match found in " + council.getCouncilName() + ".");
+        }
+
+        VeterinaryRegistryRecord rec = found.get();
+        String official = rec.getRegisteredNameRaw();
+        if (rec.isHasSourceConflict()) {
+            return result(council, rec, raw, norm, name,
+                    VerificationStatus.AMBIGUOUS, "SOURCE_CONFLICT", null,
                     false, true, stale, true, false, now, null,
-                    "Multiple conflicting source entries exist for this registration number. Admin review is required.");
+                    "Conflicting source entries exist for this registration number. Admin review required.");
+        }
+        if (!rec.isPresentInLatestSync()) {
+            return result(council, rec, raw, norm, name,
+                    VerificationStatus.STATUS_UNCLEAR, "HISTORICAL_RECORD_MISSING_FROM_LATEST_SYNC", null,
+                    VeterinarianNameMatcher.matches(name, official), true, stale, true, false, now, null,
+                    "Historical record was absent from the latest sync. Admin review required.");
         }
 
-        if (!record.isPresentInLatestSync()) {
-            return buildResult(council, record, submitted, normalized,
-                    VerificationStatus.STATUS_UNCLEAR, "HISTORICAL_RECORD_MISSING_FROM_LATEST_SYNC",
-                    submittedName, record.getRegisteredNameRaw(), null,
-                    VeterinarianNameMatcher.matches(submittedName, record.getRegisteredNameRaw()),
-                    true, stale, true, false, now, null,
-                    "A historical record was found, but it was absent from the latest registry sync. Admin review is required.");
-        }
-
-        String officialName = record.getRegisteredNameRaw();
-        boolean exactNameMatch = VeterinarianNameMatcher.matches(submittedName, officialName);
-        boolean firstLastMatch = !exactNameMatch
-                && !hasText(registeredNameOverride)
-                && VeterinarianNameMatcher.matchesFirstAndLast(firstName, lastName, officialName);
-        if (!exactNameMatch && !firstLastMatch) {
-            return buildResult(council, record, submitted, normalized,
-                    VerificationStatus.NAME_MISMATCH, "NAME_MISMATCH",
-                    submittedName, officialName, null,
+        boolean exact = VeterinarianNameMatcher.matches(name, official);
+        boolean firstLast = !exact && !hasText(overrideName)
+                && VeterinarianNameMatcher.matchesFirstAndLast(firstName, lastName, official);
+        if (!exact && !firstLast) {
+            return result(council, rec, raw, norm, name,
+                    VerificationStatus.NAME_MISMATCH, "NAME_MISMATCH", null,
                     false, true, stale, true, false, now, null,
-                    "Exact registration number found, but the registered name differs from the submitted name. Confirm the official display name or request admin review.");
+                    "Registration number found, but the registered name differs. Confirm the official name or request review.");
         }
-
-        // Provisional registrations must NEVER qualify for automatic MATCH / VERIFIED.
-        if (record.getOfficialStatusNormalized() == OfficialStatus.PROVISIONAL) {
-            return buildResult(council, record, submitted, normalized,
-                    VerificationStatus.STATUS_UNCLEAR, "PROVISIONAL_REGISTRATION_REQUIRES_REVIEW",
-                    submittedName, officialName, officialName,
+        if (rec.getOfficialStatusNormalized() == OfficialStatus.PROVISIONAL) {
+            return result(council, rec, raw, norm, name,
+                    VerificationStatus.STATUS_UNCLEAR, "PROVISIONAL_REGISTRATION_REQUIRES_REVIEW", official,
                     true, true, stale, true, false, now, null,
-                    "Provisional registration matched in the local registry. Provisional entries require manual administrator review.");
+                    "Provisional registration matched. Requires manual admin review.");
         }
-
-        if (record.getOfficialStatusNormalized() != OfficialStatus.ACTIVE) {
-            return buildResult(council, record, submitted, normalized,
-                    VerificationStatus.STATUS_UNCLEAR, "STATUS_" + record.getOfficialStatusNormalized().name(),
-                    submittedName, officialName, officialName,
+        if (rec.getOfficialStatusNormalized() != OfficialStatus.ACTIVE) {
+            return result(council, rec, raw, norm, name,
+                    VerificationStatus.STATUS_UNCLEAR, "STATUS_" + rec.getOfficialStatusNormalized().name(), official,
                     true, true, stale, true, false, now, null,
-                    "Registration number and name matched, but the official registration status ("
-                            + record.getOfficialStatusNormalized().name() + ") requires administrator review.");
+                    "Official status (" + rec.getOfficialStatusNormalized().name() + ") requires admin review.");
         }
-
         if (stale) {
-            return buildResult(council, record, submitted, normalized,
-                    VerificationStatus.DATA_STALE, "EXACT_MATCH_DATA_STALE",
-                    submittedName, officialName, officialName,
+            return result(council, rec, raw, norm, name,
+                    VerificationStatus.DATA_STALE, "EXACT_MATCH_DATA_STALE", official,
                     true, true, true, true, false, now, null,
-                    "Registration number and name matched, but the local registry data is overdue for synchronization. Captured for admin review.");
+                    "Matched local registry data that is overdue for sync. Captured for admin review.");
         }
-
-        String outcomeCode = firstLastMatch ? "FIRST_LAST_MATCH_PENDING_REVIEW" : "EXACT_MATCH_PENDING_REVIEW";
-        String message = firstLastMatch
-                ? "Registration number and first/last name matched the local registry. Evidence captured for administrator review."
-                : "Exact registration number and name matched the local registry. Evidence captured for administrator review.";
-        return buildResult(council, record, submitted, normalized,
-                VerificationStatus.MATCH, outcomeCode,
-                submittedName, officialName, officialName,
-                true, true, false, true, false, now, null,
-                message);
+        return result(council, rec, raw, norm, name, VerificationStatus.MATCH,
+                firstLast ? "FIRST_LAST_MATCH_PENDING_REVIEW" : "EXACT_MATCH_PENDING_REVIEW",
+                official, true, true, false, true, false, now, null,
+                "Matched local registry. Evidence captured for admin review.");
     }
 
-    private VerificationResult buildConfirmedNameResult(
-            VerificationResult current, String submittedName, LocalDateTime now) {
+    private VerificationResult saveWithDuplicateGuard(DoctorProfile profile, VerificationResult res, String newRegNo) {
+        try {
+            return persist(profile, res, newRegNo);
+        } catch (DataIntegrityViolationException e) {
+            if (!isUniqueViolation(e)) throw e;
+            log.warn("Concurrent duplicate registration conflict for profile {}", profile.getUuid());
+            VerificationResult blocked = duplicate(findCouncil(res.councilId()),
+                    res.submittedRegistrationNumber(), res.normalizedRegistrationNumber(),
+                    res.submittedName(), "CONCURRENT_DUPLICATE_CONFLICT", LocalDateTime.now());
+            return persist(profile, blocked, newRegNo);
+        }
+    }
+
+    private VerificationResult persist(DoctorProfile profile, VerificationResult res, String newRegNo) {
+        VerificationResult saved = runInRequiresNew(() -> {
+            DoctorProfile target = requiresNewTx != null ? doctorProfileDao.findByUuid(profile.getUuid()) : profile;
+            if (newRegNo != null) {
+                clearVerificationState(target);
+                target.setRegistrationNumber(newRegNo);
+            }
+            applyResultToProfile(target, res);
+            doctorProfileDao.saveAndFlush(target);
+            return res;
+        });
+        if (newRegNo != null) {
+            clearVerificationState(profile);
+            profile.setRegistrationNumber(newRegNo);
+        }
+        applyResultToProfile(profile, saved);
+        return saved;
+    }
+
+    private void applyDecision(DoctorProfile p, VerificationResult res, Long actorId,
+            String reason, String evidence, LocalDateTime now) {
+        applyResultToProfile(p, res);
+        p.setRegistrationDecidedByUserId(actorId);
+        p.setRegistrationDecidedAt(now);
+        p.setRegistrationDecisionReason(reason);
+        p.setRegistrationEvidenceReference(evidence);
+    }
+
+    private void applyResultToProfile(DoctorProfile p, VerificationResult r) {
+        p.setRegistrationCouncilId(r.councilId());
+        p.setRegistrationRegistryRecordId(r.registryRecordId());
+        p.setRegistrationNumberNormalized(r.normalizedRegistrationNumber());
+        p.setRegistrationVerificationStatus(r.status());
+        p.setRegistrationVerificationSource(r.councilCode() != null ? SOURCE_LOCAL_REGISTRY : null);
+        p.setRegistrationVerificationOutcomeCode(r.outcomeCode());
+        p.setRegistrationSubmittedNameSnapshot(truncate(r.submittedName(), 255));
+        p.setRegistrationSourceName(truncate(r.officialSourceName(), 255));
+        p.setRegistrationCheckedAt(r.checkedAt());
+        p.setRegistrationVerifiedAt(r.status() == VerificationStatus.VERIFIED
+                ? (r.verifiedAt() != null ? r.verifiedAt() : LocalDateTime.now()) : null);
+        if (hasText(r.registeredDisplayName())) {
+            p.setRegisteredDisplayName(truncate(r.registeredDisplayName(), 255));
+        }
+    }
+
+    private void clearVerificationState(DoctorProfile p) {
+        p.setRegistrationCouncilId(null);
+        p.setRegistrationRegistryRecordId(null);
+        p.setRegistrationNumberNormalized(null);
+        p.setRegisteredDisplayName(null);
+        p.setRegistrationVerificationStatus(VerificationStatus.UNVERIFIED);
+        p.setRegistrationVerificationSource(null);
+        p.setRegistrationVerificationOutcomeCode(null);
+        p.setRegistrationSourceName(null);
+        p.setRegistrationSubmittedNameSnapshot(null);
+        p.setRegistrationCheckedAt(null);
+        p.setRegistrationVerifiedAt(null);
+        p.setRegistrationEvidenceReference(null);
+        p.setRegistrationDecidedByUserId(null);
+        p.setRegistrationDecidedAt(null);
+        p.setRegistrationDecisionReason(null);
+    }
+
+    private VerificationResult confirmDisplayName(VerificationResult cur, String name, LocalDateTime now) {
         return new VerificationResult(
-                current.councilId(),
-                current.councilCode(),
-                current.councilName(),
-                current.stateUtCode(),
-                current.stateUtName(),
-                current.registryRecordId(),
-                SOURCE_LOCAL_REGISTRY,
-                current.submittedRegistrationNumber(),
-                current.normalizedRegistrationNumber(),
-                VerificationStatus.MANUAL_REVIEW_REQUIRED,
-                "NAME_CONFIRMED_PENDING_REVIEW",
-                submittedName,
-                current.officialSourceName(),
-                current.officialSourceName(),
-                current.officialStatus(),
-                false,
-                true,
-                current.freshnessWarning(),
-                current.lastSyncedAt(),
-                autoVerifyEnabled,
-                true,
-                false,
-                now,
-                null,
-                "Official registered name saved on your doctor profile (account name unchanged) and queued for admin review.");
+                cur.councilId(), cur.councilCode(), cur.councilName(), cur.stateUtCode(), cur.stateUtName(),
+                cur.registryRecordId(), SOURCE_LOCAL_REGISTRY, cur.submittedRegistrationNumber(),
+                cur.normalizedRegistrationNumber(), VerificationStatus.MANUAL_REVIEW_REQUIRED,
+                "NAME_CONFIRMED_PENDING_REVIEW", name, cur.officialSourceName(), cur.officialSourceName(),
+                cur.officialStatus(), false, true, cur.freshnessWarning(), cur.lastSyncedAt(),
+                autoVerifyEnabled, true, false, now, null,
+                "Official registered name saved on your doctor profile (account name unchanged) and queued for review.");
+    }
+
+    private VerificationResult duplicate(VeterinaryCouncil c, String raw, String norm, String name,
+            String code, LocalDateTime now) {
+        return result(c, null, raw, norm, name, VerificationStatus.DUPLICATE_BLOCKED, code, null,
+                false, false, isStale(c, now), true, true, now, null,
+                "This registration number is already verified against another active KittyP doctor.");
+    }
+
+    private VerificationResult result(
+            VeterinaryCouncil c, VeterinaryRegistryRecord rec, String raw, String norm, String name,
+            VerificationStatus status, String code, String displayName,
+            boolean nameMatched, boolean exactNum, boolean stale, boolean manualReview, boolean dup,
+            LocalDateTime checkedAt, LocalDateTime verifiedAt, String msg) {
+        return result(c, rec, raw, norm, name, status, code,
+                rec != null ? rec.getRegisteredNameRaw() : null, displayName,
+                nameMatched, exactNum, stale, manualReview, dup, checkedAt, verifiedAt, msg);
+    }
+
+    private VerificationResult result(
+            VeterinaryCouncil c, VeterinaryRegistryRecord rec, String raw, String norm, String name,
+            VerificationStatus status, String code, String officialName, String displayName,
+            boolean nameMatched, boolean exactNum, boolean stale, boolean manualReview, boolean dup,
+            LocalDateTime checkedAt, LocalDateTime verifiedAt, String msg) {
+        return new VerificationResult(
+                c != null ? c.getId() : null,
+                c != null ? c.getCouncilCode() : null,
+                c != null ? c.getCouncilName() : null,
+                c != null ? c.getStateUtCode() : null,
+                c != null ? c.getStateUtName() : null,
+                rec != null ? rec.getId() : null,
+                SOURCE_LOCAL_REGISTRY, raw, norm, status, code, name,
+                officialName, displayName,
+                rec != null ? rec.getOfficialStatusNormalized() : null,
+                nameMatched, exactNum, stale,
+                c != null ? c.getLastSuccessfulSyncAt() : null,
+                autoVerifyEnabled, manualReview, dup, checkedAt, verifiedAt, msg);
+    }
+
+    private VeterinaryCouncil findCouncil(Long id) {
+        return id == null ? null : registryDao.findCouncilById(id).orElse(null);
     }
 
     private VeterinaryCouncil resolveCouncil(String councilCode, String stateUtCode) {
-        if (hasText(councilCode)) {
-            return registryDao.findCouncilByCode(councilCode).orElse(null);
-        }
+        if (hasText(councilCode)) return registryDao.findCouncilByCode(councilCode).orElse(null);
         if (hasText(stateUtCode)) {
             List<VeterinaryCouncil> matches = registryDao.findActiveCouncilsByStateUtCode(stateUtCode);
             return matches.size() == 1 ? matches.get(0) : null;
@@ -596,168 +570,21 @@ public class VeterinaryRegistrationVerificationServiceImpl implements Veterinary
         return null;
     }
 
-    private VerificationResult saveWithDuplicateGuard(
-            DoctorProfile profile, VerificationResult result, String updatedRegistrationNumber) {
-        try {
-            VerificationResult saved = runInRequiresNew(() -> {
-                DoctorProfile target = requiresNewTx != null
-                        ? doctorProfileDao.findByUuid(profile.getUuid())
-                        : profile;
-                if (updatedRegistrationNumber != null) {
-                    clearVerificationState(target);
-                    target.setRegistrationNumber(updatedRegistrationNumber);
-                }
-                applyResultToProfile(target, result);
-                doctorProfileDao.saveAndFlush(target);
-                return result;
-            });
-            if (updatedRegistrationNumber != null) {
-                clearVerificationState(profile);
-                profile.setRegistrationNumber(updatedRegistrationNumber);
-            }
-            applyResultToProfile(profile, saved);
-            return saved;
-        } catch (DataIntegrityViolationException e) {
-            if (!isUniqueConstraintViolation(e)) {
-                throw e;
-            }
-            log.warn("Concurrent duplicate registration conflict for profile {}", profile.getUuid());
-            VeterinaryCouncil council = result.councilId() == null ? null
-                    : registryDao.findCouncilById(result.councilId()).orElse(null);
-            VerificationResult blocked = duplicateResult(council,
-                    result.submittedRegistrationNumber(),
-                    result.normalizedRegistrationNumber(),
-                    result.submittedName(),
-                    "CONCURRENT_DUPLICATE_CONFLICT",
-                    LocalDateTime.now());
-            VerificationResult saved = runInRequiresNew(() -> {
-                DoctorProfile target = requiresNewTx != null
-                        ? doctorProfileDao.findByUuid(profile.getUuid())
-                        : profile;
-                if (updatedRegistrationNumber != null) {
-                    clearVerificationState(target);
-                    target.setRegistrationNumber(updatedRegistrationNumber);
-                }
-                applyResultToProfile(target, blocked);
-                doctorProfileDao.saveAndFlush(target);
-                return blocked;
-            });
-            if (updatedRegistrationNumber != null) {
-                clearVerificationState(profile);
-                profile.setRegistrationNumber(updatedRegistrationNumber);
-            }
-            applyResultToProfile(profile, saved);
-            return saved;
-        }
+    private static boolean isStale(VeterinaryCouncil c, LocalDateTime now) {
+        return c == null || c.isStaleAt(now);
     }
 
-    private void applyResultToProfile(DoctorProfile profile, VerificationResult result) {
-        profile.setRegistrationCouncilId(result.councilId());
-        profile.setRegistrationRegistryRecordId(result.registryRecordId());
-        profile.setRegistrationNumberNormalized(result.normalizedRegistrationNumber());
-        profile.setRegistrationVerificationStatus(result.status());
-        profile.setRegistrationVerificationSource(result.councilCode() != null ? SOURCE_LOCAL_REGISTRY : null);
-        profile.setRegistrationVerificationOutcomeCode(result.outcomeCode());
-        profile.setRegistrationSubmittedNameSnapshot(truncate(result.submittedName(), 255));
-        profile.setRegistrationSourceName(truncate(result.officialSourceName(), 255));
-        profile.setRegistrationCheckedAt(result.checkedAt());
-        profile.setRegistrationVerifiedAt(result.status() == VerificationStatus.VERIFIED
-                ? (result.verifiedAt() != null ? result.verifiedAt() : LocalDateTime.now())
-                : null);
-        if (hasText(result.registeredDisplayName())) {
-            profile.setRegisteredDisplayName(truncate(result.registeredDisplayName(), 255));
-        }
+    private static String submittedName(String first, String last, String override) {
+        return hasText(override) ? override.trim().replaceAll("\\s+", " ")
+                : VeterinarianNameMatcher.joinName(first, last);
     }
 
-    private void clearVerificationState(DoctorProfile profile) {
-        profile.setRegistrationCouncilId(null);
-        profile.setRegistrationRegistryRecordId(null);
-        profile.setRegistrationNumberNormalized(null);
-        profile.setRegisteredDisplayName(null);
-        profile.setRegistrationVerificationStatus(VerificationStatus.UNVERIFIED);
-        profile.setRegistrationVerificationSource(null);
-        profile.setRegistrationVerificationOutcomeCode(null);
-        profile.setRegistrationSourceName(null);
-        profile.setRegistrationSubmittedNameSnapshot(null);
-        profile.setRegistrationCheckedAt(null);
-        profile.setRegistrationVerifiedAt(null);
-        profile.setRegistrationEvidenceReference(null);
-        profile.setRegistrationDecidedByUserId(null);
-        profile.setRegistrationDecidedAt(null);
-        profile.setRegistrationDecisionReason(null);
-    }
-
-    private VerificationResult duplicateResult(
-            VeterinaryCouncil council, String submitted, String normalized,
-            String submittedName, String outcomeCode, LocalDateTime now) {
-        return buildResult(council, null, submitted, normalized,
-                VerificationStatus.DUPLICATE_BLOCKED, outcomeCode,
-                submittedName, null, null,
-                false, false, RegistrySyncServiceImpl.isStale(council, now), true, true, now, null,
-                "This registration number is already verified against another active KittyP doctor identity. Automatic verification is blocked pending admin reconciliation.");
-    }
-
-    private VerificationResult buildResult(
-            VeterinaryCouncil council,
-            VeterinaryRegistryRecord record,
-            String submittedRegNo,
-            String normalizedRegNo,
-            VerificationStatus status,
-            String outcomeCode,
-            String submittedName,
-            String officialSourceName,
-            String registeredDisplayName,
-            boolean nameMatched,
-            boolean exactNumberMatched,
-            boolean freshnessWarning,
-            boolean manualReviewRequired,
-            boolean duplicateConflict,
-            LocalDateTime checkedAt,
-            LocalDateTime verifiedAt,
-            String message) {
-        return new VerificationResult(
-                council != null ? council.getId() : null,
-                council != null ? council.getCouncilCode() : null,
-                council != null ? council.getCouncilName() : null,
-                council != null ? council.getStateUtCode() : null,
-                council != null ? council.getStateUtName() : null,
-                record != null ? record.getId() : null,
-                SOURCE_LOCAL_REGISTRY,
-                submittedRegNo,
-                normalizedRegNo,
-                status,
-                outcomeCode,
-                submittedName,
-                officialSourceName,
-                registeredDisplayName,
-                record != null ? record.getOfficialStatusNormalized() : null,
-                nameMatched,
-                exactNumberMatched,
-                freshnessWarning,
-                council != null ? council.getLastSuccessfulSyncAt() : null,
-                autoVerifyEnabled,
-                manualReviewRequired,
-                duplicateConflict,
-                checkedAt,
-                verifiedAt,
-                message);
-    }
-
-    private static String resolveSubmittedName(String firstName, String lastName, String override) {
-        if (hasText(override)) {
-            return override.trim().replaceAll("\\s+", " ");
-        }
-        return VeterinarianNameMatcher.joinName(firstName, lastName);
-    }
-
-    private static boolean isUniqueConstraintViolation(Throwable error) {
+    private static boolean isUniqueViolation(Throwable error) {
         for (Throwable cur = error; cur != null; cur = cur.getCause()) {
-            if (cur instanceof java.sql.SQLException sqlEx && "23505".equals(sqlEx.getSQLState())) {
-                return true;
-            }
+            if (cur instanceof SQLException ex && "23505".equals(ex.getSQLState())) return true;
             String msg = cur.getMessage();
             if (msg != null) {
-                String lower = msg.toLowerCase(java.util.Locale.ROOT);
+                String lower = msg.toLowerCase(Locale.ROOT);
                 if (lower.contains("uk_doctor_profiles_council_reg_verified")
                         || lower.contains("duplicate key")
                         || lower.contains("unique constraint")
@@ -773,15 +600,7 @@ public class VeterinaryRegistrationVerificationServiceImpl implements Veterinary
         return requiresNewTx == null ? action.get() : requiresNewTx.execute(s -> action.get());
     }
 
-    private static boolean hasText(String value) {
-        return value != null && !value.isBlank();
-    }
-
-    private static String safeTrim(String value) {
-        return value == null ? null : value.trim();
-    }
-
-    private static String truncate(String value, int maxLen) {
-        return value == null || value.length() <= maxLen ? value : value.substring(0, maxLen);
-    }
+    private static boolean hasText(String v) { return v != null && !v.isBlank(); }
+    private static String trim(String v) { return v == null ? null : v.trim(); }
+    private static String truncate(String v, int max) { return v == null || v.length() <= max ? v : v.substring(0, max); }
 }
